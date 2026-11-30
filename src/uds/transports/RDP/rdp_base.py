@@ -399,7 +399,7 @@ class BaseRDPTransport(transports.Transport):
         default=False,
     )
 
-    allow_ip_check = fields.allow_ip_check_field()
+    degraded_mode = fields.degraded_mode_field()
 
     def check_rdp_can_be_signed(self) -> None:
         if not self.sign_rdp_file.as_bool():

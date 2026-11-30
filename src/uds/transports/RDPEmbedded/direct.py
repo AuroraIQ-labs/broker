@@ -87,7 +87,7 @@ class RDPEmbeddedTransport(BaseRDPEmbeddedTransport):
 
     screen_size = BaseRDPEmbeddedTransport.screen_size
 
-    allow_ip_check = BaseRDPEmbeddedTransport.allow_ip_check
+    degraded_mode = BaseRDPEmbeddedTransport.degraded_mode
 
     @typing.override
     def get_transport_script(  # pylint: disable=too-many-locals

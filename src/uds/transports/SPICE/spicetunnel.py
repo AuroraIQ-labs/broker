@@ -84,7 +84,7 @@ class TSPICETransport(BaseSpiceTransport):
     allow_smartcards = BaseSpiceTransport.allow_smartcards
     ssl_connection = BaseSpiceTransport.ssl_connection
 
-    allow_ip_check = BaseSpiceTransport.allow_ip_check
+    degraded_mode = BaseSpiceTransport.degraded_mode
 
     @typing.override
     def initialize(self, values: "types.core.ValuesType") -> None:

@@ -26,9 +26,10 @@
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """
 Tests for the common transport reachability check (Transport.is_ip_allowed,
-final, delegating on is_ip_reachable) and the allow_ip_check switch.
+final, delegating on is_ip_reachable) and the degraded mode switch.
 
 Author: Adolfo Gómez, dkmaster at dkmon dot com
+Author: Andres Schumann, aschumann at virtualcable dot es
 """
 
 import typing
@@ -132,16 +133,26 @@ class TestCommonReachability(UDSTestCase):
             self.assertEqual(test_conn.call_args.args[2], consts.net.REACHABILITY_CHECK_TIMEOUT)
             self.assertLessEqual(consts.net.REACHABILITY_CHECK_TIMEOUT, 1.0)
 
-    def test_disabled_check_skips_connectivity_and_cache(self) -> None:
-        transport = RDPTransport(Environment.private_environment("reachability-off"), None)
-        typing.cast(typing.Any, transport.allow_ip_check).value = "False"
+    def test_degraded_mode_skips_connectivity_and_cache(self) -> None:
+        transport = RDPTransport(Environment.private_environment("reachability-degraded"), None)
+        typing.cast(typing.Any, transport.degraded_mode).value = "True"
         with (
             mock.patch("uds.core.util.net.test_connectivity") as test_conn,
+            mock.patch.object(transport.cache, "get") as cache_get,
             mock.patch.object(transport.cache, "put") as cache_put,
         ):
             self.assertTrue(transport.is_ip_allowed(mock.MagicMock(), IP))
             test_conn.assert_not_called()
+            cache_get.assert_not_called()
             cache_put.assert_not_called()
+
+    def test_degraded_mode_set_in_code_is_a_real_bool(self) -> None:
+        transport = RDPTransport(Environment.private_environment("reachability-plain"), None)
+        typing.cast(typing.Any, transport).degraded_mode = 1
+        with mock.patch("uds.core.util.net.test_connectivity") as test_conn:
+            self.assertIs(transport.is_degraded_mode(), True)
+            self.assertTrue(transport.is_ip_allowed(mock.MagicMock(), IP))
+            test_conn.assert_not_called()
 
     def test_is_ip_allowed_is_final(self) -> None:
         # Guards the design: subclasses must override is_ip_reachable, never is_ip_allowed
@@ -151,11 +162,11 @@ class TestCommonReachability(UDSTestCase):
 class TestCheckingTransports(UDSTestCase):
     """Every transport with a real check exposes the switch and checks its port"""
 
-    def test_allow_ip_check_field_defaults_to_true(self) -> None:
+    def test_degraded_mode_field_defaults_to_false(self) -> None:
         for transport_type, _, _ in CHECKING_TRANSPORTS:
             with self.subTest(transport=transport_type.__name__):
-                field = transport_type._gui_fields_template["allow_ip_check"]
-                self.assertTrue(field.as_bool())
+                field = transport_type._gui_fields_template["degraded_mode"]
+                self.assertFalse(field.as_bool())
                 self.assertEqual(field._field_info.tab, types.ui.Tab.ADVANCED)
 
     def test_reachable_uses_expected_port(self) -> None:
@@ -180,19 +191,19 @@ class TestCheckingTransports(UDSTestCase):
                 with mock.patch("uds.core.util.net.test_connectivity", return_value=False):
                     self.assertFalse(transport.is_ip_allowed(mock.MagicMock(), IP))
 
-    def test_disabled_switch_allows_without_check(self) -> None:
+    def test_degraded_mode_allows_without_check(self) -> None:
         for transport_type, _, _ in CHECKING_TRANSPORTS:
             with self.subTest(transport=transport_type.__name__):
                 transport = transport_type(
-                    Environment.private_environment(f"off-{transport_type.__name__}"), None
+                    Environment.private_environment(f"degraded-{transport_type.__name__}"), None
                 )
-                typing.cast(typing.Any, transport.allow_ip_check).value = "False"
+                typing.cast(typing.Any, transport.degraded_mode).value = "True"
                 with mock.patch("uds.core.util.net.test_connectivity") as test_conn:
                     self.assertTrue(transport.is_ip_allowed(mock.MagicMock(), IP))
                     test_conn.assert_not_called()
 
     def test_unmarshal_of_old_data_keeps_check_enabled(self) -> None:
-        # Instances stored before allow_ip_check existed must keep checking (default True)
+        # Instances stored before the switch existed must keep checking (default False: not degraded)
         for transport_type, _, _ in CHECKING_TRANSPORTS:
             with self.subTest(transport=transport_type.__name__):
                 old = transport_type(Environment.private_environment(f"old-{transport_type.__name__}"), None)
@@ -200,8 +211,8 @@ class TestCheckingTransports(UDSTestCase):
                 data = old.marshal()
                 prefix_len = len(consts.ui.SERIALIZATION_HEADER) + len(consts.ui.SERIALIZATION_VERSION)
                 stored_fields: list[tuple[str, str, typing.Any]] = serializer.deserialize(data[prefix_len:])
-                self.assertTrue(any(name == "allow_ip_check" for name, _, _ in stored_fields))
-                old_fields = [f for f in stored_fields if f[0] != "allow_ip_check"]
+                self.assertTrue(any(name == "degraded_mode" for name, _, _ in stored_fields))
+                old_fields = [f for f in stored_fields if f[0] != "degraded_mode"]
                 old_data = (
                     consts.ui.SERIALIZATION_HEADER
                     + consts.ui.SERIALIZATION_VERSION
@@ -212,17 +223,51 @@ class TestCheckingTransports(UDSTestCase):
                     Environment.private_environment(f"new-{transport_type.__name__}"), None
                 )
                 restored.unmarshal(old_data)
-                self.assertTrue(typing.cast(typing.Any, restored.allow_ip_check).as_bool())
+                self.assertFalse(typing.cast(typing.Any, restored.degraded_mode).as_bool())
                 with mock.patch("uds.core.util.net.test_connectivity", return_value=False):
                     self.assertFalse(restored.is_ip_allowed(mock.MagicMock(), IP))
 
+    def test_value_stored_under_the_old_name_is_not_read(self) -> None:
+        # The switch was called allow_ip_check before. A value stored under that name must not change
+        # the mode: the field is read under its new name only, so the check stays on for both values.
+        for transport_type, _, _ in CHECKING_TRANSPORTS:
+            for old_value in ("True", "False"):
+                with self.subTest(transport=transport_type.__name__, old_value=old_value):
+                    transport = transport_type(
+                        Environment.private_environment(f"legacy-{transport_type.__name__}-{old_value}"), None
+                    )
+                    data = transport.marshal()
+                    prefix_len = len(consts.ui.SERIALIZATION_HEADER) + len(consts.ui.SERIALIZATION_VERSION)
+                    stored_fields: list[tuple[str, str, typing.Any]] = serializer.deserialize(data[prefix_len:])
+                    legacy_fields = [
+                        ("allow_ip_check", field_type, old_value)
+                        if name == "degraded_mode"
+                        else (name, field_type, value)
+                        for name, field_type, value in stored_fields
+                    ]
+                    legacy_data = (
+                        consts.ui.SERIALIZATION_HEADER
+                        + consts.ui.SERIALIZATION_VERSION
+                        + serializer.serialize(legacy_fields)
+                    )
+
+                    restored = transport_type(
+                        Environment.private_environment(f"legacy-new-{transport_type.__name__}-{old_value}"),
+                        None,
+                    )
+                    restored.unmarshal(legacy_data)
+                    self.assertFalse(typing.cast(typing.Any, restored.degraded_mode).as_bool())
+                    with mock.patch("uds.core.util.net.test_connectivity", return_value=False) as test_conn:
+                        self.assertFalse(restored.is_ip_allowed(mock.MagicMock(), IP))
+                        test_conn.assert_called_once()
+
     def test_field_template_is_the_common_one(self) -> None:
-        template = fields.allow_ip_check_field()
-        self.assertTrue(template.as_bool())
+        template = fields.degraded_mode_field()
+        self.assertFalse(template.as_bool())
         self.assertEqual(template._field_info.tab, types.ui.Tab.ADVANCED)
         for transport_type, _, _ in CHECKING_TRANSPORTS:
             with self.subTest(transport=transport_type.__name__):
-                field = transport_type._gui_fields_template["allow_ip_check"]
+                field = transport_type._gui_fields_template["degraded_mode"]
                 self.assertEqual(field._field_info.label, template._field_info.label)
                 self.assertEqual(field._field_info.tooltip, template._field_info.tooltip)
 
@@ -272,4 +317,4 @@ class TestSpiceReachability(UDSTestCase):
         self.assertIn("PORT", transport.get_available_error_msg(self._userservice(con), IP))
 
     def test_tunnel_variant_has_the_switch(self) -> None:
-        self.assertIn("allow_ip_check", TSPICETransport._gui_fields_template)
+        self.assertIn("degraded_mode", TSPICETransport._gui_fields_template)

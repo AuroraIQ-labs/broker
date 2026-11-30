@@ -27,6 +27,7 @@
 
 """
 Author: Adolfo Gómez, dkmaster at dkmon dot com
+Author: Andres Schumann, aschumann at virtualcable dot es
 """
 
 import logging
@@ -1099,10 +1100,18 @@ class UserServiceManager(metaclass=singleton.Singleton):
                         log.log(
                             userservice, types.log.LogLevel.INFO, "User service ready", types.log.LogSource.WEB
                         )
-                        self.notify_preconnect(
-                            userservice,
-                            transport_instance.get_connection_info(userservice, user, "", for_notify=True),
-                        )
+                        if transport_instance.is_degraded_mode():
+                            log.log(
+                                userservice,
+                                types.log.LogLevel.INFO,
+                                "Degraded mode: pre-connect skipped",
+                                types.log.LogSource.TRANSPORT,
+                            )
+                        else:
+                            self.notify_preconnect(
+                                userservice,
+                                transport_instance.get_connection_info(userservice, user, "", for_notify=True),
+                            )
                         trace_logger.info(
                             'READY on service "%s" for user "%s" with transport "%s" (ip:%s)',
                             userservice.name,

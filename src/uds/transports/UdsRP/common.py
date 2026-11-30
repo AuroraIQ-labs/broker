@@ -384,7 +384,7 @@ class BaseUdsRPTransport(transports.Transport):
 
     ticket_validity = fields.tunnel_ticket_validity_field(order=99)
 
-    allow_ip_check = fields.allow_ip_check_field()
+    degraded_mode = fields.degraded_mode_field()
 
     @typing.override
     def is_ip_reachable(self, userservice: "models.UserService", ip: str) -> bool:

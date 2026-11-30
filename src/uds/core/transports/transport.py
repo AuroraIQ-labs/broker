@@ -29,6 +29,7 @@
 
 """
 Author: Adolfo Gómez, dkmaster at dkmon dot com
+Author: Andres Schumann, aschumann at virtualcable dot es
 """
 
 import collections.abc
@@ -83,11 +84,11 @@ class Transport(Module):
     # For allowing grouping transport on dashboard "new" menu, and maybe other places
     group: typing.ClassVar[types.transports.Grouping] = types.transports.Grouping.DIRECT
 
-    # Pre-connection reachability check switch. Plain True means "check enabled,
-    # not configurable". Transports that implement is_ip_reachable() override this
-    # with fields.allow_ip_check_field() so admins can disable the check (useful
-    # when the broker has no network visibility of the user service machines).
-    allow_ip_check: typing.ClassVar[bool | gui.CheckBoxField] = True
+    # Degraded mode switch. Plain False means "not enabled, not configurable".
+    # Transports that implement is_ip_reachable() override this with
+    # fields.degraded_mode_field(): when it is on, the reachability check and the
+    # pre-connect are skipped, because the broker cannot see the user service machines.
+    degraded_mode: typing.ClassVar[bool | gui.CheckBoxField] = False
 
     _db_obj: "models.Transport|None" = None
 
@@ -140,20 +141,24 @@ class Transport(Module):
     ) -> bool:
         return net.test_connectivity(ip, int(port), timeout)
 
+    def is_degraded_mode(self) -> bool:
+        degraded = self.degraded_mode
+        if isinstance(degraded, gui.CheckBoxField):
+            return degraded.as_bool()
+        return bool(degraded)
+
     @typing.final
     def is_ip_allowed(self, userservice: "models.UserService", ip: str) -> bool:
         """
         Checks if the transport is available for the requested destination ip.
 
-        Common, non-overridable entry point: honors the ``allow_ip_check`` switch
-        and caches the reachability result for a very short time (both success and
-        failure), then delegates the real check to :meth:`is_ip_reachable`.
-        Transports must override :meth:`is_ip_reachable`, never this method.
+        Common, non-overridable entry point: in degraded mode the destination is not
+        checked. Otherwise the reachability result is cached for a very short time
+        (both success and failure), and the real check is delegated to
+        :meth:`is_ip_reachable`. Transports must override :meth:`is_ip_reachable`,
+        never this method.
         """
-        allow = self.allow_ip_check
-        if isinstance(allow, gui.CheckBoxField):
-            allow = allow.as_bool()
-        if not allow:
+        if self.is_degraded_mode():
             return True
 
         cached = self.cache.get(f"reachability:{ip}")

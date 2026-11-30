@@ -46,6 +46,7 @@ from django.utils.translation import gettext_noop
 from uds import models
 from uds.core import consts, types
 from uds.core.checks import AutomaticCheck, CheckOutcome
+from uds.core.ui import gui
 
 if typing.TYPE_CHECKING:
     from uds.core import auths
@@ -447,4 +448,67 @@ class AuthenticatorSslVerificationDisabledCheck(AutomaticCheck):
             types.checks.CheckSeverity.MEDIUM,
             True,
             _("All authenticators using TLS verify the certificate of the other end."),
+        )
+
+
+def _degraded_mode_is_on(transport: models.Transport) -> bool:
+    transport_type = transport.get_type()
+    if not isinstance(transport_type.degraded_mode, gui.CheckBoxField):
+        return bool(transport_type.degraded_mode)
+    # Not get_instance(): it saves legacy data back to the database, and a check must only read.
+    instance = transport_type(transport.get_environment(), None)
+    instance.deserialize(transport.data)
+    return typing.cast(gui.CheckBoxField, instance.degraded_mode).as_bool()
+
+
+class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
+    """Transports in degraded mode, which skip the reachability check and the pre-connect."""
+
+    id: typing.ClassVar[str] = "transport-connectivity-check-disabled"
+    category: typing.ClassVar[types.checks.CheckCategory] = types.checks.CheckCategory.SECURITY
+    description: typing.ClassVar[str] = gettext_noop(
+        "Looks for transports with degraded mode enabled. UDS then hands out connections without checking "
+        "that the machine is reachable, and does not send the pre-connect, so the connection can fail. "
+        "Turn it off unless the broker cannot reach the transport endpoints of the machines. Transports "
+        "whose stored setting raises an error when read are listed too."
+    )
+
+    @typing.override
+    def run(self) -> CheckOutcome:
+        disabled: list[models.Transport] = []
+        unreadable: list[models.Transport] = []
+        for transport in models.Transport.objects.all().order_by("name"):
+            try:
+                if _degraded_mode_is_on(transport):
+                    disabled.append(transport)
+            except Exception:  # Stored data can be corrupt: report that row, keep scanning the others.
+                unreadable.append(transport)
+
+        details = [f"{transport.name} ({transport.uuid})" for transport in disabled] + [
+            f"{transport.name} ({transport.uuid}): setting could not be read" for transport in unreadable
+        ]
+        if disabled:
+            return (
+                types.checks.CheckSeverity.MEDIUM,
+                False,
+                _(
+                    "Degraded mode is enabled on: {names}. UDS does not check that the machine is reachable "
+                    "before handing out the connection, and does not send the pre-connect, so the "
+                    "connection can fail."
+                ).format(names=", ".join(transport.name for transport in disabled)),
+                details,
+            )
+        if unreadable:
+            return (
+                types.checks.CheckSeverity.INFO,
+                False,
+                _("Could not read the degraded mode setting of: {names}.").format(
+                    names=", ".join(transport.name for transport in unreadable)
+                ),
+                details,
+            )
+        return (
+            types.checks.CheckSeverity.MEDIUM,
+            True,
+            _("No transport has degraded mode enabled."),
         )
