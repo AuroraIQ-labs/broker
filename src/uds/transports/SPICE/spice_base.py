@@ -141,7 +141,7 @@ class BaseSpiceTransport(transports.Transport):
         old_field_name="overridedProxy",
     )
 
-    allow_ip_check = fields.allow_ip_check_field()
+    degraded_mode = fields.degraded_mode_field()
 
     @typing.override
     def is_ip_reachable(self, userservice: "models.UserService", ip: str) -> bool:

@@ -35,7 +35,7 @@ import typing
 from unittest import mock
 
 from uds import models
-from uds.checks.models import TransportConnectivityCheckDisabledCheck
+from uds.checks.models import TransportConnectivityCheckDisabledCheck, _degraded_mode_is_on
 from uds.core import transports, types
 from uds.core.checks import runner as runner_module
 from uds.core.ui import UserInterface, gui
@@ -80,14 +80,14 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
         results = {result.id: result for result in runner_module.run_checks(types.checks.CheckKind.AUTOMATIC)}
         return results[CHECK_ID]
 
-    def _create(self, name: str, transport_type: type[transports.Transport], check_disabled: bool) -> str:
+    def _create(self, name: str, transport_type: type[transports.Transport], degraded: bool) -> str:
         transport = models.Transport(name=name, data_type=transport_type.type_type)
         transport.save()
         instance = transport.get_instance()
-        if check_disabled:
-            switch = instance.allow_ip_check
+        if degraded:
+            switch = instance.degraded_mode
             self.assertIsInstance(switch, gui.CheckBoxField)
-            typing.cast(gui.CheckBoxField, switch).value = False
+            typing.cast(gui.CheckBoxField, switch).value = True
         transport.data = instance.serialize()
         transport.save()
         return str(transport.uuid)
@@ -99,20 +99,20 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
         self.assertEqual(result.category, types.checks.CheckCategory.SECURITY)
 
     def test_passes_when_the_check_is_enabled(self) -> None:
-        self._create("Checked RDP", RDPTransport, check_disabled=False)
+        self._create("Checked RDP", RDPTransport, degraded=False)
         self.assertTrue(self._run_check().ok)
 
-    def test_medium_when_a_transport_has_the_check_disabled(self) -> None:
-        uuid = self._create("Unchecked RDP", RDPTransport, check_disabled=True)
+    def test_medium_when_a_transport_has_degraded_mode_on(self) -> None:
+        uuid = self._create("Unchecked RDP", RDPTransport, degraded=True)
         result = self._run_check()
         self.assertFalse(result.ok, result.message)
         self.assertEqual(result.severity, types.checks.CheckSeverity.MEDIUM)
         self.assertIn("Unchecked RDP", result.message)
         self.assertEqual(result.details, (f"Unchecked RDP ({uuid})",))
 
-    def test_lists_only_the_transports_with_the_check_disabled(self) -> None:
-        self._create("Checked RDP", RDPTransport, check_disabled=False)
-        uuid = self._create("Unchecked RDP", RDPTransport, check_disabled=True)
+    def test_lists_only_the_transports_with_degraded_mode_on(self) -> None:
+        self._create("Checked RDP", RDPTransport, degraded=False)
+        uuid = self._create("Unchecked RDP", RDPTransport, degraded=True)
         self.assertEqual(self._run_check().details, (f"Unchecked RDP ({uuid})",))
 
     def _create_unreadable(self, name: str) -> str:
@@ -125,13 +125,13 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
         result = self._run_check()
         self.assertFalse(result.ok, result.message)
         self.assertEqual(result.severity, types.checks.CheckSeverity.INFO)
-        self.assertIn("Could not read the connectivity check setting of: Unreadable RDP", result.message)
+        self.assertIn("Could not read the degraded mode setting of: Unreadable RDP", result.message)
         self.assertEqual(result.details, (f"Unreadable RDP ({uuid}): setting could not be read",))
 
     def test_unreadable_transport_does_not_hide_disabled_ones(self) -> None:
         # "Broken" sorts before "Unchecked": the scan must go on past the unreadable row.
         broken_uuid = self._create_unreadable("Broken RDP")
-        disabled_uuid = self._create("Unchecked RDP", RDPTransport, check_disabled=True)
+        disabled_uuid = self._create("Unchecked RDP", RDPTransport, degraded=True)
         result = self._run_check()
         self.assertFalse(result.ok, result.message)
         self.assertEqual(result.severity, types.checks.CheckSeverity.MEDIUM)
@@ -147,16 +147,24 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
     def test_every_transport_family_with_the_switch_is_flagged(self) -> None:
         expected: set[str] = set()
         for transport_type in SWITCH_TRANSPORTS:
-            uuid = self._create(transport_type.__name__, transport_type, check_disabled=True)
+            uuid = self._create(transport_type.__name__, transport_type, degraded=True)
             expected.add(f"{transport_type.__name__} ({uuid})")
         self.assertEqual(set(self._run_check().details), expected)
 
+    def test_degraded_mode_set_in_code_is_flagged(self) -> None:
+        class AlwaysDegradedRDP(RDPTransport):
+            degraded_mode = True
+
+        transport = models.Transport(name="Always degraded RDP", data_type=RDPTransport.type_type)
+        with mock.patch.object(models.Transport, "get_type", return_value=AlwaysDegradedRDP):
+            self.assertTrue(_degraded_mode_is_on(transport))
+
     def test_transports_without_the_switch_are_not_flagged(self) -> None:
-        self._create("URL", URLCustomTransport, check_disabled=False)
+        self._create("URL", URLCustomTransport, degraded=False)
         self.assertTrue(self._run_check().ok)
 
     def test_the_check_never_saves_the_transports(self) -> None:
-        self._create("Unchecked RDP", RDPTransport, check_disabled=True)
+        self._create("Unchecked RDP", RDPTransport, degraded=True)
         with (
             mock.patch.object(UserInterface, "deserialize_fields", return_value=True),
             mock.patch.object(models.Transport, "save") as save,
@@ -165,7 +173,7 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
         save.assert_not_called()
 
     def test_transports_whose_type_is_missing_are_not_saved(self) -> None:
-        self._create("Orphan", RDPTransport, check_disabled=True)
+        self._create("Orphan", RDPTransport, degraded=True)
         models.Transport.objects.filter(name="Orphan").update(data_type="NoSuchTransport")
         with (
             mock.patch.object(UserInterface, "deserialize_fields", return_value=True),
@@ -178,22 +186,23 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
     def test_every_transport_family_warns_about_degraded_mode_in_the_switch_tooltip(self) -> None:
         for transport_type in SWITCH_TRANSPORTS:
             with self.subTest(transport=transport_type.__name__):
-                switch = transport_type._gui_fields_template["allow_ip_check"]
-                self.assertIn("can degrade the system", str(switch._field_info.tooltip))
+                switch = transport_type._gui_fields_template["degraded_mode"]
+                self.assertIn("always degrades the system", str(switch._field_info.tooltip))
                 self.assertNotIn("over RDP", str(switch._field_info.tooltip))
 
-    def test_switch_tooltip_blames_the_unreachable_machine_for_a_failed_pre_connect(self) -> None:
-        tooltip = str(RDPTransport._gui_fields_template["allow_ip_check"]._field_info.tooltip)
-        self.assertIn("does not wait for the machine to be reachable", tooltip)
-        self.assertIn("the pre-connect may fail", tooltip)
+    def test_switch_tooltip_explains_what_degraded_mode_skips(self) -> None:
+        tooltip = str(RDPTransport._gui_fields_template["degraded_mode"]._field_info.tooltip)
+        self.assertIn("without checking that the machine is reachable", tooltip)
+        self.assertIn("does not send the pre-connect", tooltip)
+        self.assertIn("Remote Desktop Users", tooltip)
 
     def test_switch_label_is_plain_text(self) -> None:
-        label = str(RDPTransport._gui_fields_template["allow_ip_check"]._field_info.label)
-        self.assertEqual(label, "Connectivity check (degrade mode)")
+        label = str(RDPTransport._gui_fields_template["degraded_mode"]._field_info.label)
+        self.assertEqual(label, "Enable degraded mode")
         self.assertNotIn("_", label)
 
-    def test_disabled_result_blames_the_unreachable_machine_for_a_failed_pre_connect(self) -> None:
-        self._create("Unchecked RDP", RDPTransport, check_disabled=True)
+    def test_disabled_result_explains_what_degraded_mode_skips(self) -> None:
+        self._create("Unchecked RDP", RDPTransport, degraded=True)
         message = self._run_check().message
-        self.assertIn("does not wait for the machine to be reachable", message)
-        self.assertIn("the pre-connect may fail", message)
+        self.assertIn("does not check that the machine is reachable", message)
+        self.assertIn("does not send the pre-connect", message)

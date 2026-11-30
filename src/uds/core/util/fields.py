@@ -26,6 +26,7 @@
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """
 Author: Adolfo Gómez, dkmaster at dkmon dot com
+Author: Andres Schumann, aschumann at virtualcable dot es
 """
 
 import collections.abc
@@ -54,26 +55,27 @@ logger: logging.Logger = logging.getLogger(__name__)
 # ******************************************************
 
 
-def allow_ip_check_field(
+def degraded_mode_field(
     order: int = 99, tab: "types.ui.Tab | None" = types.ui.Tab.ADVANCED
 ) -> ui.gui.CheckBoxField:
-    """Field to let admins disable the transport pre-connection reachability check.
+    """Field to let admins enable the degraded mode of a transport.
 
     Transports that check reachability (see ``Transport.is_ip_reachable``) declare
-    ``allow_ip_check = fields.allow_ip_check_field()`` so the check can be turned
-    off when the broker has no network visibility of the user service machines.
+    ``degraded_mode = fields.degraded_mode_field()``. Enabling it skips the reachability
+    check and the pre-connect of the transport.
     """
     return ui.gui.CheckBoxField(
-        label=_("Connectivity check (degrade mode)"),
+        label=_("Enable degraded mode"),
         order=order,
         tooltip=_(
-            "Keep it enabled. Disabling it can degrade the system: UDS does not wait for the machine to "
-            "be reachable before handing out the connection, so the pre-connect may fail. On RDP, "
-            "without the pre-connect the user may not be added to the Remote Desktop Users group, "
-            "so the connection can fail. Disable it only if the broker cannot reach the transport "
-            "endpoints of the machines."
+            "Degraded mode: UDS hands out the connection without checking that the machine is reachable, "
+            "and does not send the pre-connect to it, so the connection can fail. On RDP, the user is not "
+            "added to the Remote Desktop Users group, so users who are neither administrators nor already "
+            "members of that group cannot log in. "
+            "Use it only to solve incidents, in very specific cases or when support asks for it: "
+            "enabling it always degrades the system."
         ),
-        default=True,
+        default=False,
         tab=tab,
     )
 

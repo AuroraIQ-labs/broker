@@ -202,7 +202,7 @@ class BaseX2GOTransport(transports.Transport):
         tab=types.ui.Tab.ADVANCED,
     )
 
-    allow_ip_check = fields.allow_ip_check_field()
+    degraded_mode = fields.degraded_mode_field()
 
     @typing.override
     def is_ip_reachable(self, userservice: "models.UserService", ip: str) -> bool:

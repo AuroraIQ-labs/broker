@@ -371,7 +371,7 @@ class BaseRDPEmbeddedTransport(transports.Transport):
         tab=types.ui.Tab.DISPLAY,
     )
 
-    allow_ip_check = fields.allow_ip_check_field()
+    degraded_mode = fields.degraded_mode_field()
 
     @typing.override
     def initialize(self, values: types.core.ValuesType) -> None:

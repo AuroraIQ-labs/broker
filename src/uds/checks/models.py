@@ -451,27 +451,26 @@ class AuthenticatorSslVerificationDisabledCheck(AutomaticCheck):
         )
 
 
-def _reachability_switch_is_off(transport: models.Transport) -> bool:
+def _degraded_mode_is_on(transport: models.Transport) -> bool:
     transport_type = transport.get_type()
-    if not isinstance(transport_type.allow_ip_check, gui.CheckBoxField):
-        return False
+    if not isinstance(transport_type.degraded_mode, gui.CheckBoxField):
+        return bool(transport_type.degraded_mode)
     # Not get_instance(): it saves legacy data back to the database, and a check must only read.
     instance = transport_type(transport.get_environment(), None)
     instance.deserialize(transport.data)
-    return not typing.cast(gui.CheckBoxField, instance.allow_ip_check).as_bool()
+    return typing.cast(gui.CheckBoxField, instance.degraded_mode).as_bool()
 
 
 class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
-    """Transports that skip the pre-connection reachability check."""
+    """Transports in degraded mode, which skip the reachability check and the pre-connect."""
 
     id: typing.ClassVar[str] = "transport-connectivity-check-disabled"
     category: typing.ClassVar[types.checks.CheckCategory] = types.checks.CheckCategory.SECURITY
     description: typing.ClassVar[str] = gettext_noop(
-        "Looks for transports with the connectivity check disabled (degraded mode). UDS then does not "
-        "wait for the machine to be reachable before handing out the connection, so the "
-        "pre-connect may fail. Enable it again unless the broker cannot reach the "
-        "transport endpoints of the machines. Transports whose stored setting raises an error when read "
-        "are listed too."
+        "Looks for transports with degraded mode enabled. UDS then hands out connections without checking "
+        "that the machine is reachable, and does not send the pre-connect, so the connection can fail. "
+        "Turn it off unless the broker cannot reach the transport endpoints of the machines. Transports "
+        "whose stored setting raises an error when read are listed too."
     )
 
     @typing.override
@@ -480,7 +479,7 @@ class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
         unreadable: list[models.Transport] = []
         for transport in models.Transport.objects.all().order_by("name"):
             try:
-                if _reachability_switch_is_off(transport):
+                if _degraded_mode_is_on(transport):
                     disabled.append(transport)
             except Exception:  # Stored data can be corrupt: report that row, keep scanning the others.
                 unreadable.append(transport)
@@ -493,9 +492,9 @@ class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
                 types.checks.CheckSeverity.MEDIUM,
                 False,
                 _(
-                    "Connectivity check is disabled on: {names}. Disabling it can degrade the system: "
-                    "UDS does not wait for the machine to be reachable before handing out the "
-                    "connection, so the pre-connect may fail."
+                    "Degraded mode is enabled on: {names}. UDS does not check that the machine is reachable "
+                    "before handing out the connection, and does not send the pre-connect, so the "
+                    "connection can fail."
                 ).format(names=", ".join(transport.name for transport in disabled)),
                 details,
             )
@@ -503,7 +502,7 @@ class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
             return (
                 types.checks.CheckSeverity.INFO,
                 False,
-                _("Could not read the connectivity check setting of: {names}.").format(
+                _("Could not read the degraded mode setting of: {names}.").format(
                     names=", ".join(transport.name for transport in unreadable)
                 ),
                 details,
@@ -511,5 +510,5 @@ class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
         return (
             types.checks.CheckSeverity.MEDIUM,
             True,
-            _("No transport has the connectivity check disabled."),
+            _("No transport has degraded mode enabled."),
         )

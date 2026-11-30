@@ -87,7 +87,7 @@ class UdsRPTransport(BaseUdsRPTransport):
     console_conflict_timeout = BaseUdsRPTransport.console_conflict_timeout
     ticket_validity = BaseUdsRPTransport.ticket_validity
 
-    allow_ip_check = BaseUdsRPTransport.allow_ip_check
+    degraded_mode = BaseUdsRPTransport.degraded_mode
 
     @typing.override
     def get_transport_script(

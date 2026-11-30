@@ -103,7 +103,7 @@ class RDPTransport(BaseRDPTransport):
     mac_use_rdp_file = BaseRDPTransport.mac_use_rdp_file
     sign_rdp_file = BaseRDPTransport.sign_rdp_file
 
-    allow_ip_check = BaseRDPTransport.allow_ip_check
+    degraded_mode = BaseRDPTransport.degraded_mode
 
     @typing.override
     def initialize(self, values: "types.core.ValuesType") -> None:
