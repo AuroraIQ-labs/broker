@@ -98,7 +98,7 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
         self.assertEqual(result.severity, types.checks.CheckSeverity.MEDIUM)
         self.assertEqual(result.category, types.checks.CheckCategory.SECURITY)
 
-    def test_passes_when_the_check_is_enabled(self) -> None:
+    def test_passes_when_degraded_mode_is_off(self) -> None:
         self._create("Checked RDP", RDPTransport, degraded=False)
         self.assertTrue(self._run_check().ok)
 
@@ -128,7 +128,7 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
         self.assertIn("Could not read the degraded mode setting of: Unreadable RDP", result.message)
         self.assertEqual(result.details, (f"Unreadable RDP ({uuid}): setting could not be read",))
 
-    def test_unreadable_transport_does_not_hide_disabled_ones(self) -> None:
+    def test_unreadable_transport_does_not_hide_degraded_ones(self) -> None:
         # "Broken" sorts before "Unchecked": the scan must go on past the unreadable row.
         broken_uuid = self._create_unreadable("Broken RDP")
         disabled_uuid = self._create("Unchecked RDP", RDPTransport, degraded=True)

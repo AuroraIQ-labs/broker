@@ -145,7 +145,7 @@ class Transport(Module):
         degraded = self.degraded_mode
         if isinstance(degraded, gui.CheckBoxField):
             return degraded.as_bool()
-        return degraded
+        return bool(degraded)
 
     @typing.final
     def is_ip_allowed(self, userservice: "models.UserService", ip: str) -> bool:

@@ -138,11 +138,21 @@ class TestCommonReachability(UDSTestCase):
         typing.cast(typing.Any, transport.degraded_mode).value = "True"
         with (
             mock.patch("uds.core.util.net.test_connectivity") as test_conn,
+            mock.patch.object(transport.cache, "get") as cache_get,
             mock.patch.object(transport.cache, "put") as cache_put,
         ):
             self.assertTrue(transport.is_ip_allowed(mock.MagicMock(), IP))
             test_conn.assert_not_called()
+            cache_get.assert_not_called()
             cache_put.assert_not_called()
+
+    def test_degraded_mode_set_in_code_is_a_real_bool(self) -> None:
+        transport = RDPTransport(Environment.private_environment("reachability-plain"), None)
+        typing.cast(typing.Any, transport).degraded_mode = 1
+        with mock.patch("uds.core.util.net.test_connectivity") as test_conn:
+            self.assertIs(transport.is_degraded_mode(), True)
+            self.assertTrue(transport.is_ip_allowed(mock.MagicMock(), IP))
+            test_conn.assert_not_called()
 
     def test_is_ip_allowed_is_final(self) -> None:
         # Guards the design: subclasses must override is_ip_reachable, never is_ip_allowed
