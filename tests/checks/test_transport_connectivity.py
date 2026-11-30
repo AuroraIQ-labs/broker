@@ -181,3 +181,19 @@ class TransportConnectivityCheckDisabledTest(UDSTransactionTestCase):
                 switch = transport_type._gui_fields_template["allow_ip_check"]
                 self.assertIn("can degrade the system", str(switch._field_info.tooltip))
                 self.assertNotIn("over RDP", str(switch._field_info.tooltip))
+
+    def test_switch_tooltip_blames_the_unreachable_machine_for_a_failed_pre_connect(self) -> None:
+        tooltip = str(RDPTransport._gui_fields_template["allow_ip_check"]._field_info.tooltip)
+        self.assertIn("does not wait for the machine to be reachable", tooltip)
+        self.assertIn("the pre-connect may fail", tooltip)
+
+    def test_switch_label_is_plain_text(self) -> None:
+        label = str(RDPTransport._gui_fields_template["allow_ip_check"]._field_info.label)
+        self.assertEqual(label, "Connectivity check (degrade mode)")
+        self.assertNotIn("_", label)
+
+    def test_disabled_result_blames_the_unreachable_machine_for_a_failed_pre_connect(self) -> None:
+        self._create("Unchecked RDP", RDPTransport, check_disabled=True)
+        message = self._run_check().message
+        self.assertIn("does not wait for the machine to be reachable", message)
+        self.assertIn("the pre-connect may fail", message)

@@ -451,17 +451,14 @@ class AuthenticatorSslVerificationDisabledCheck(AutomaticCheck):
         )
 
 
-_TRANSPORT_REACHABILITY_SWITCHES: typing.Final[tuple[str, ...]] = ("allow_ip_check",)
-
-
-def _reachability_switch_is_off(transport: models.Transport, switch_name: str) -> bool:
+def _reachability_switch_is_off(transport: models.Transport) -> bool:
     transport_type = transport.get_type()
-    if not isinstance(getattr(transport_type, switch_name), gui.CheckBoxField):
+    if not isinstance(transport_type.allow_ip_check, gui.CheckBoxField):
         return False
     # Not get_instance(): it saves legacy data back to the database, and a check must only read.
     instance = transport_type(transport.get_environment(), None)
     instance.deserialize(transport.data)
-    return not getattr(instance, switch_name).as_bool()
+    return not typing.cast(gui.CheckBoxField, instance.allow_ip_check).as_bool()
 
 
 class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
@@ -470,9 +467,9 @@ class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
     id: typing.ClassVar[str] = "transport-connectivity-check-disabled"
     category: typing.ClassVar[types.checks.CheckCategory] = types.checks.CheckCategory.SECURITY
     description: typing.ClassVar[str] = gettext_noop(
-        "Looks for transports with the connectivity check disabled (degraded mode). UDS then skips the "
-        "reachability test that the transport would otherwise run, and the "
-        "pre-connect may not arrive. Enable it again unless the broker cannot reach the "
+        "Looks for transports with the connectivity check disabled (degraded mode). UDS then does not "
+        "wait for the machine to be reachable before handing out the connection, so the "
+        "pre-connect may fail. Enable it again unless the broker cannot reach the "
         "transport endpoints of the machines. Transports whose stored setting raises an error when read "
         "are listed too."
     )
@@ -483,10 +480,7 @@ class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
         unreadable: list[models.Transport] = []
         for transport in models.Transport.objects.all().order_by("name"):
             try:
-                if any(
-                    _reachability_switch_is_off(transport, switch)
-                    for switch in _TRANSPORT_REACHABILITY_SWITCHES
-                ):
+                if _reachability_switch_is_off(transport):
                     disabled.append(transport)
             except Exception:  # Stored data can be corrupt: report that row, keep scanning the others.
                 unreadable.append(transport)
@@ -500,8 +494,8 @@ class TransportConnectivityCheckDisabledCheck(AutomaticCheck):
                 False,
                 _(
                     "Connectivity check is disabled on: {names}. Disabling it can degrade the system: "
-                    "connections are handed out without the reachability test that the transport "
-                    "would otherwise run, and the pre-connect may not arrive."
+                    "UDS does not wait for the machine to be reachable before handing out the "
+                    "connection, so the pre-connect may fail."
                 ).format(names=", ".join(transport.name for transport in disabled)),
                 details,
             )
