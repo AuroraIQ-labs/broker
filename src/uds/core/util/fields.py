@@ -64,11 +64,14 @@ def allow_ip_check_field(
     off when the broker has no network visibility of the user service machines.
     """
     return ui.gui.CheckBoxField(
-        label=_("Connectivity check"),
+        label=_("Connectivity Check (degrade_mode)"),
         order=order,
         tooltip=_(
-            "If enabled, transport will check the connectivity with the user service before "
-            "allowing the user to connect, reducing possible user connection errors"
+            "Keep it enabled. Disabling it can degrade the system: UDS skips the reachability test that "
+            "the transport would otherwise run, and the "
+            "pre-connect may not arrive. On RDP, without the pre-connect the user may not be added to "
+            "the Remote Desktop Users group, so the connection can fail. Disable it only if the broker "
+            "cannot reach the transport endpoints of the machines."
         ),
         default=True,
         tab=tab,
