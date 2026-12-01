@@ -224,6 +224,27 @@ class ServerRegisterTest(rest.test.RESTTestCase):
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
         self.assertIn(self._data["hostname"], san.get_values_for_type(x509.DNSName))
 
+    def test_generated_certificate_is_not_a_ca(self) -> None:
+        """
+        The generated cert must be an end-entity (ca=False): webpki-based
+        launcher pinning rejects CA-shaped certs presented as end-entity
+        (CaUsedAsEndEntity). Self-signed ca=False remains its own trust
+        anchor for exact pinning.
+        """
+        from cryptography import x509
+
+        from uds.core.util import security
+
+        _key, cert_pem, _pw = security.create_self_signed_cert(
+            random_ip_v4(), with_password=True, hostname=random_hostname()
+        )
+        cert = x509.load_pem_x509_certificate(cert_pem.encode())
+        bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+        self.assertFalse(bc.ca)
+        self.assertIsNone(bc.path_length)
+        # Still self-signed: issuer == subject
+        self.assertEqual(cert.issuer, cert.subject)
+
     def test_register_client_certificate_unchanged(self) -> None:
         """
         Legacy 4.0-style clients send their own certificate: it is stored

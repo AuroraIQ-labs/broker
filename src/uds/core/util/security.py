@@ -88,7 +88,12 @@ def create_self_signed_cert(ip: str, with_password: bool, hostname: str = "") ->
         san_entries.append(x509.DNSName(hostname))
     san = x509.SubjectAlternativeName(san_entries)
 
-    basic_contraints = x509.BasicConstraints(ca=True, path_length=0)
+    # End-entity server certificate, NOT a CA: webpki (launcher TLS
+    # pinning) rejects CA-shaped certs presented as end-entity
+    # (CaUsedAsEndEntity). Self-signed with ca=False is still its own
+    # trust anchor for exact pinning; actors use no-verify and are
+    # unaffected by the flag.
+    basic_contraints = x509.BasicConstraints(ca=False, path_length=None)
     now = timezone.now()
     cert = (
         x509.CertificateBuilder()
