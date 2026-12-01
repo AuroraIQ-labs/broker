@@ -32,7 +32,10 @@ import base64
 import importlib
 import typing
 
-# Note, clients must use the same KEM module (kyber512, kyber768, kyber1024)
+# Note, clients must use the same KEM module. We use ML-KEM-1024 (FIPS 203,
+# security category 5): the highest level, per the CIRG recommendation of
+# 2026-11-30 on the Anthropic lattice findings. The wire suite tag lives in
+# the CryptoManager (``TICKET_SUITE``); all sides must agree on it.
 
 
 class _KemModule(typing.Protocol):
@@ -51,12 +54,12 @@ class _KemModule(typing.Protocol):
 
 
 # pqcrypto >= 1.0.0 exposes the KEM submodules dynamically (loaded from the
-# native extension), so a plain ``from pqcrypto.kem import ml_kem_768`` is not
+# native extension), so a plain ``from pqcrypto.kem import ml_kem_1024`` is not
 # statically resolvable by type checkers. Import it through importlib and cast
 # it to the protocol above.
 kyber: _KemModule = typing.cast(
     _KemModule,
-    importlib.import_module("pqcrypto.kem.ml_kem_768"),
+    importlib.import_module("pqcrypto.kem.ml_kem_1024"),
 )
 
 
