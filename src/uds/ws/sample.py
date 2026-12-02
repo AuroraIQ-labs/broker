@@ -50,5 +50,5 @@ This is an example, not imported anywhere. Copy and adapt as needed.
 #         return True
 #
 #     async def handle_message(self, data: dict) -> None:
-#         # TODO: process client message
+#         # NOTE: process client message
 #         pass

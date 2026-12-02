@@ -258,7 +258,7 @@ class ManagedObjectItem(BaseRestItem, typing.Generic[T_Model]):
                 for field_name, value in fields.items()
             }
 
-        # TODO: This will be removed in future versions, as it will be overseed by "instance" key
+        # NOTE: This will be removed in future versions, as it will be overseed by "instance" key
         base.update(fields)  # Add fields to dict
         base.update(
             {
