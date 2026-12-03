@@ -15,7 +15,6 @@ Repository Structure
     openuds/
     ├── actor/
     ├── client/
-    ├── guacamole-auth-uds/
     ├── server/
     ├── tunnel-server/
     ├── LICENSE
