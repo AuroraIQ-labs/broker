@@ -456,12 +456,12 @@ class DynamicUserService(services.UserService, autoserializable.AutoSerializable
             # If we receive a ready while already on other stage (for example, CREATE)
             # Simple remove the wait and return the check_state instead of the _execute_queue
             # as there is an operation already in progress
-            if self._current_op() != types.services.Operation.WAIT:
-                return self.check_state()
+            is_first = self._current_op() == types.services.Operation.WAIT
 
             self._queue.remove(types.services.Operation.WAIT)
-            # And keep processing
-            return self._execute_queue()
+            if is_first:
+                return self._execute_queue()
+            return self.check_state()
 
         return types.states.TaskState.FINISHED
 
