@@ -354,7 +354,9 @@ class DynamicUserService(services.UserService, autoserializable.AutoSerializable
         """
         name = self.get_name()
         if name == consts.NO_MORE_NAMES:
-            raise Exception("No more names available for this service. (Increase digits for this service to fix)")
+            raise Exception(
+                "No more names available for this service. (Increase digits for this service to fix)"
+            )
 
         return self.service().sanitized_name(f"UDS_{name}")  # Default implementation
 
@@ -451,6 +453,12 @@ class DynamicUserService(services.UserService, autoserializable.AutoSerializable
         # Eat the WAIT operation if it is in the queue
         # At most, we will have one WAIT operation in the queue
         if types.services.Operation.WAIT in self._queue:
+            # If we receive a ready while already on other stage (for example, CREATE)
+            # Simple remove the wait and return the check_state instead of the _execute_queue
+            # as there is an operation already in progress
+            if self._current_op() != types.services.Operation.WAIT:
+                return self.check_state()
+
             self._queue.remove(types.services.Operation.WAIT)
             # And keep processing
             return self._execute_queue()
@@ -525,7 +533,9 @@ class DynamicUserService(services.UserService, autoserializable.AutoSerializable
             if state == types.states.TaskState.FINISHED:
                 # Remove finished operation from queue
                 top_op = self._queue.pop(0)
-                if top_op != types.services.Operation.RETRY:  # Inserted if a retrayable error occurs on execution queue
+                if (
+                    top_op != types.services.Operation.RETRY
+                ):  # Inserted if a retrayable error occurs on execution queue
                     self._reset_retries_counter()
                 return self._execute_queue()
 
