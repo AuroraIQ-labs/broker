@@ -266,7 +266,7 @@ class ServiceCacheUpdater(Job):
                 )
                 .order_by("creation_date")
             )
-            # TODO: Look first for non finished cache items and cancel them?
+            # NOTE Look first for non finished cache items and cancel them?
             cache: UserService = cache_items[0]
             cache.remove_or_cancel()
 

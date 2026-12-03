@@ -57,7 +57,7 @@ class ImmutableLog(models.Model):
     """True if this entry is a genesis or re-anchor point (contains a TSA token)."""
     previous_hash = models.BinaryField(max_length=HASH_SIZE, editable=False)
     data = models.BinaryField(editable=False)
-    entry_hash = models.BinaryField(max_length=HASH_SIZE, editable=False, unique=True)
+    entry_hash = models.BinaryField(max_length=HASH_SIZE, editable=False)
 
     class Meta:
         app_label = "uds"

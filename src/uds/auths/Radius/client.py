@@ -272,8 +272,6 @@ class RadiusClient:
                 state=typing.cast(list[bytes], reply.get("State") or [b""])[0],
             )
 
-        # TODO: accept more AccessChallenge authentications (as RFC says)
-
         # incorrect user/pwd
         return RadiusResult()
 
