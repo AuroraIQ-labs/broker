@@ -71,6 +71,8 @@ class X2GOTransport(BaseX2GOTransport):
     pack = BaseX2GOTransport.pack
     quality = BaseX2GOTransport.quality
 
+    degraded_mode = BaseX2GOTransport.degraded_mode
+
     @typing.override
     def get_transport_script(  # pylint: disable=too-many-locals
         self,

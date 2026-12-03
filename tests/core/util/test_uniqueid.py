@@ -1,4 +1,3 @@
-
 #
 # Copyright (c) 2022 Virtual Cable S.L.
 # All rights reserved.
@@ -30,14 +29,13 @@
 Author: Adolfo Gómez, dkmaster at dkmon dot com
 """
 
-import time
-
 from uds.core import consts
 from uds.core.util.model import sql_stamp_seconds
 from uds.core.util.unique_gid_generator import UniqueGIDGenerator
 from uds.core.util.unique_id_generator import UniqueIDGenerator
 from uds.core.util.unique_mac_generator import UniqueMacGenerator
 from uds.core.util.unique_name_generator import UniqueNameGenerator
+from uds.models.unique_id import UniqueId
 
 from ...utils.test import UDSTestCase
 
@@ -87,13 +85,19 @@ class UniqueIdTest(UDSTestCase):
         for i in range(NUM):
             self.assertEqual(self.uniqueid_generator.get(), i)
 
-        stamp = sql_stamp_seconds() + 1
-        time.sleep(2)
+        # Deterministic: age the first batch directly in the DB instead of
+        # sleeping and hoping the wall clock crosses a second boundary (the
+        # old time.sleep(2) version flaked under load when the stamp capture
+        # landed a second after the first batch's assignments).
+        now = sql_stamp_seconds()
+        UniqueId.objects.filter(owner="test", seq__lt=NUM).update(stamp=now - 100)
 
         for i in range(NUM):
             self.assertEqual(self.uniqueid_generator.get(), i + NUM)
 
-        self.uniqueid_generator.release_older_than(stamp)  # Clear ups older than 0 seconds ago
+        # Second batch keeps stamp=now from real assignment: strictly newer
+        # than the cutoff, so release_older_than (stamp__lt) must not free it.
+        self.uniqueid_generator.release_older_than(now)
 
         for i in range(NUM):
             self.assertEqual(self.uniqueid_generator.get(), i)

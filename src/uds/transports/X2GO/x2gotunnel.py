@@ -90,6 +90,8 @@ class TX2GOTransport(BaseX2GOTransport):
     pack = BaseX2GOTransport.pack
     quality = BaseX2GOTransport.quality
 
+    degraded_mode = BaseX2GOTransport.degraded_mode
+
     @typing.override
     def initialize(self, values: "types.core.ValuesType") -> None:
         pass

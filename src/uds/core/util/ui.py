@@ -445,7 +445,7 @@ class TableBuilder:
     field_mappings: dict[str, str]
 
     def __init__(self, title: str, subtitle: str | None = None) -> None:
-        # TODO: USe table_name on a later iteration of the code
+        # NOTE: USe table_name on a later iteration of the code
         self.title = title
         self.subtitle = subtitle
         self.fields = []

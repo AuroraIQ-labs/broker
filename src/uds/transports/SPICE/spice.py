@@ -71,6 +71,8 @@ class SPICETransport(BaseSpiceTransport):
     ssl_connection = BaseSpiceTransport.ssl_connection
     overrided_proxy = BaseSpiceTransport.overrided_proxy
 
+    degraded_mode = BaseSpiceTransport.degraded_mode
+
     @typing.override
     def get_transport_script(
         self,

@@ -216,7 +216,13 @@ class CryptoManagerTest(UDSTestCase):
     def test_kem_module(self) -> None:
         pub_key_b64, priv_key_b64 = crypto.kem.generate_keypair()
 
+        # ML-KEM-1024 wire sizes (FIPS 203); the client and tunnel-server
+        # must use the same parameter set.
+        self.assertEqual(len(base64.b64decode(pub_key_b64)), 1568)
+        self.assertEqual(len(base64.b64decode(priv_key_b64)), 3168)
+
         shared_secret_enc, ciphertext = crypto.kem.encrypt(pub_key_b64)
+        self.assertEqual(len(ciphertext), 1568)
 
         shared_secret_dec = crypto.kem.decrypt(priv_key_b64, ciphertext)
 
@@ -252,7 +258,7 @@ class CryptoManagerTest(UDSTestCase):
             ciphertext=b"\x02" * 64,  # will only be encoded on ciphertext, any value will do
         )
         EXPECTED = {
-            "algorithm": "AES-256-GCM",
+            "algorithm": "MLKEM1024-AES-256-GCM",
             "ciphertext": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg==",
             "data": "QwVXqUBTA76PxOQ5h/i4QBAi0p9u8OCvOWzJ9i0Q1ynYcFXIunJhRVmUjOxaZw==",
         }
@@ -260,3 +266,32 @@ class CryptoManagerTest(UDSTestCase):
         self.assertEqual(shared_secret, b"\x01" * 32)
         self.assertIsInstance(data, dict)
         self.assertEqual(data, EXPECTED)
+
+    def test_decrypted_dict_rejects_unknown_algorithm(self) -> None:
+        _, data = self.manager.encrypted_dict(
+            {"key": "value"},
+            "A" * 48,
+            shared_secret=b"\x01" * 32,
+            ciphertext=b"\x02" * 64,
+        )
+        _, priv_key_b64 = crypto.kem.generate_keypair()
+
+        # Fail closed on any suite tag other than the current one, including
+        # the legacy pre-KEM-1024 tag.
+        for tag in ("AES-256-GCM", "MLKEM768-AES-256-GCM", ""):
+            with self.subTest(tag=tag):
+                tampered = dict(data, algorithm=tag)
+                with self.assertRaises(ValueError):
+                    self.manager.decrypted_dict(tampered, "A" * 48, priv_key_b64)
+
+    def test_encrypted_dict_roundtrip(self) -> None:
+        pub_key_b64, priv_key_b64 = crypto.kem.generate_keypair()
+        payload = {"key": "value", "number": 42}
+        ticket_id = "B" * 48
+
+        shared_secret, data = self.manager.encrypted_dict(payload, ticket_id, kem_key_b64=pub_key_b64)
+
+        self.assertEqual(len(shared_secret), 32)
+        self.assertEqual(data["algorithm"], "MLKEM1024-AES-256-GCM")
+        recovered = self.manager.decrypted_dict(data, ticket_id, priv_key_b64)
+        self.assertEqual(recovered, payload)

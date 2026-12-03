@@ -41,5 +41,5 @@ UNRESERVE: typing.Final[str] = "/ous/{ou}/labs/{lab}/clients/{client}/unreserve"
 STATUS: typing.Final[str] = "/ous/{ou}/labs/{lab}/clients/{client}/status"
 EVENTS: typing.Final[str] = "/ous/{ou}/labs/{lab}/clients/{client}/events"
 SESSIONS: typing.Final[str] = "/ous/{ou}/labs/{lab}/clients/{client}/session"
-# TODO: fix this
+# NOTE: fix this
 START: typing.Final[str] = "/ous/{ou}/labs/{lab}/clients/{client}/init"

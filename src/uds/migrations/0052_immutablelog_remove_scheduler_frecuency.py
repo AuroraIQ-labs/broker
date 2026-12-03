@@ -34,7 +34,7 @@ class Migration(migrations.Migration):
                 ("anchor", models.BooleanField(default=False, editable=False)),
                 ("previous_hash", models.BinaryField(max_length=32)),
                 ("data", models.BinaryField()),
-                ("entry_hash", models.BinaryField(max_length=32, unique=True)),
+                ("entry_hash", models.BinaryField(max_length=32, editable=False)),
             ],
             options={
                 "verbose_name": "Immutable Log Entry",

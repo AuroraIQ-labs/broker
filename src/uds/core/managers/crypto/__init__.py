@@ -87,6 +87,13 @@ if typing.TYPE_CHECKING:
     from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 # Note the REAL BIG importance of the SECRET_KEY. if lost, all encripted stored data (almost all fields) will be lost...
+
+# Wire suite tag for the KEM-encrypted ticket exchange: KEM + AEAD, in the
+# ``algorithm`` field of the encrypted dict. Unrecognized tags are rejected
+# (fail closed), so this doubles as the agility hook for future suites.
+# Must match the client (crypt::consts::TICKET_SUITE) and the tunnel-server
+# (shared::crypt::kem::TICKET_SUITE) constants byte-for-byte.
+TICKET_SUITE: typing.Final[str] = "MLKEM1024-AES-256-GCM"
 UDSK: typing.Final[bytes] = settings.SECRET_KEY[8:24].encode()  # UDS key, new, for AES256, so it's 16 bytes length
 
 
@@ -539,7 +546,7 @@ class CryptoManager(metaclass=singleton.Singleton):
         return (
             shared_secret,
             {
-                "algorithm": "AES-256-GCM",
+                "algorithm": TICKET_SUITE,
                 "ciphertext": base64.b64encode(ciphertext).decode(),
                 "data": base64.b64encode(encrypted).decode(),
             },
@@ -558,7 +565,7 @@ class CryptoManager(metaclass=singleton.Singleton):
         The decrypted dict.
         """
         # Ensure algorithm is correct
-        if encrypted_dict.get("algorithm") != "AES-256-GCM":
+        if encrypted_dict.get("algorithm") != TICKET_SUITE:
             raise ValueError("Unsupported encryption algorithm")
 
         ciphertext = base64.b64decode(encrypted_dict["ciphertext"])

@@ -168,7 +168,7 @@ class StorageAsDict(collections.abc.MutableMapping[str, typing.Any]):
     def _db(self, *, skip_locked: bool = False) -> "models.QuerySet[DBStorage] | models.Manager[DBStorage]":
         if self._atomic:
             if skip_locked:
-                # TODO: add skip_locked (as select_for_update(...) argument) ASAP (mariadb 10.6+)
+                # NOTE: add skip_locked (as select_for_update(...) argument) ASAP (mariadb 10.6+)
                 pass
             return DBStorage.objects.select_for_update()
 

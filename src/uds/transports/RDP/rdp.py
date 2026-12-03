@@ -48,8 +48,6 @@ if typing.TYPE_CHECKING:
 
 logger: logging.Logger = logging.getLogger(__name__)
 
-READY_CACHE_TIMEOUT = 30
-
 
 class RDPTransport(BaseRDPTransport):
     """
@@ -104,6 +102,8 @@ class RDPTransport(BaseRDPTransport):
     lnx_use_rdp_file = BaseRDPTransport.lnx_use_rdp_file
     mac_use_rdp_file = BaseRDPTransport.mac_use_rdp_file
     sign_rdp_file = BaseRDPTransport.sign_rdp_file
+
+    degraded_mode = BaseRDPTransport.degraded_mode
 
     @typing.override
     def initialize(self, values: "types.core.ValuesType") -> None:

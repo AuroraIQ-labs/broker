@@ -26,6 +26,7 @@
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """
 Author: Adolfo Gómez, dkmaster at dkmon dot com
+Author: Andres Schumann, aschumann at virtualcable dot es
 """
 
 import collections.abc
@@ -48,6 +49,36 @@ if typing.TYPE_CHECKING:
     from cryptography.x509 import Certificate
 
 logger: logging.Logger = logging.getLogger(__name__)
+
+# ******************************************************
+# Transport related common use fields
+# ******************************************************
+
+
+def degraded_mode_field(
+    order: int = 99, tab: "types.ui.Tab | None" = types.ui.Tab.ADVANCED
+) -> ui.gui.CheckBoxField:
+    """Field to let admins enable the degraded mode of a transport.
+
+    Transports that check reachability (see ``Transport.is_ip_reachable``) declare
+    ``degraded_mode = fields.degraded_mode_field()``. Enabling it skips the reachability
+    check and the pre-connect of the transport.
+    """
+    return ui.gui.CheckBoxField(
+        label=_("Enable degraded mode"),
+        order=order,
+        tooltip=_(
+            "Degraded mode: UDS hands out the connection without checking that the machine is reachable, "
+            "and does not send the pre-connect to it, so the connection can fail. On RDP, the user is not "
+            "added to the Remote Desktop Users group, so users who are neither administrators nor already "
+            "members of that group cannot log in. "
+            "Use it only to solve incidents, in very specific cases or when support asks for it: "
+            "enabling it always degrades the system."
+        ),
+        default=False,
+        tab=tab,
+    )
+
 
 # ******************************************************
 # Tunnel related common use fields and related functions
