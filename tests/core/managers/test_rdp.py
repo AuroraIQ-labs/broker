@@ -33,7 +33,6 @@ import base64
 import struct
 
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import dsa
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import pkcs12
@@ -47,13 +46,14 @@ from . import _cert_factory as cf
 class RdpTest(cf.CertTestCase):
     # ------------------------------------------------------------------ signer key guard
     def test_ensure_signer_key_rejects_unsupported(self) -> None:
+        # DSA is not tested here: cryptography>=51 deprecates DSA (warning at
+        # module level, both generating and loading), and ed25519 already
+        # exercises the exact same rejection path (isinstance check failure)
         ed_key = ed25519.Ed25519PrivateKey.generate()
-        dsa_key = dsa.generate_private_key(key_size=2048)
-        for label, k in (("ed25519", ed_key), ("dsa", dsa_key)):
-            with self.subTest(kind=label):
-                with self.assertRaises(TypeError) as ctx:
-                    rdp._ensure_signer_key(k)
-                self.assertIn("Unsupported private key type", str(ctx.exception))
+        with self.subTest(kind="ed25519"):
+            with self.assertRaises(TypeError) as ctx:
+                rdp._ensure_signer_key(ed_key)
+            self.assertIn("Unsupported private key type", str(ctx.exception))
 
     def test_ensure_signer_key_accepts_rsa_and_ec(self) -> None:
         rsa_key = cf.make_rsa_key()
@@ -176,9 +176,11 @@ class RdpTest(cf.CertTestCase):
     def test_load_cert_key_chain_empty_pem_raises(self) -> None:
         cert_path = self.write("empty.pem", b"")
         key_path = self.write("key.pem", cf.key_to_pem(cf.make_rsa_key()))
-        with override_settings(RDP_SIGN_CERT=str(cert_path), RDP_SIGN_KEY=str(key_path)):
-            with self.assertRaises(ValueError):
-                rdp._load_cert_key_chain()
+        with (
+            override_settings(RDP_SIGN_CERT=str(cert_path), RDP_SIGN_KEY=str(key_path)),
+            self.assertRaises(ValueError),
+        ):
+            rdp._load_cert_key_chain()
 
     def test_sign_rdp_settings_includes_chain_in_pkcs7(self) -> None:
         # mstsc needs intermediates inside the SignedData blob to build a path
@@ -188,7 +190,9 @@ class RdpTest(cf.CertTestCase):
         inter_cert, inter_key = cf.issue("INTER", root_cert, root_key, is_ca=True)
         leaf_cert, leaf_key = cf.issue("LEAF", inter_cert, inter_key)
 
-        sig_b64, _ = rdp.sign_rdp_settings(["full address:s:host"], cert=leaf_cert, key=leaf_key, chain=[inter_cert])
+        sig_b64, _ = rdp.sign_rdp_settings(
+            ["full address:s:host"], cert=leaf_cert, key=leaf_key, chain=[inter_cert]
+        )
         raw = base64.b64decode(sig_b64)
         # skip rdpsign 12-byte header to get raw DER PKCS7
         embedded = _pkcs7.load_der_pkcs7_certificates(raw[12:])
@@ -204,7 +208,7 @@ class RdpTest(cf.CertTestCase):
         from cryptography.hazmat.primitives import hashes
         from cryptography.x509.oid import NameOID
 
-        now = _dt.datetime.now(_dt.timezone.utc)
+        now = _dt.datetime.now(_dt.UTC)
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "EC-SIGNER")])
         cert = (
             x509.CertificateBuilder()
@@ -228,7 +232,9 @@ class RdpTest(cf.CertTestCase):
         cert_path = self.write("cert.pem", cf.to_pem(leaf_cert))
         key_path = self.write("key.pem", cf.key_to_pem(wrong_key))
 
-        with override_settings(RDP_SIGN_CERT=str(cert_path), RDP_SIGN_KEY=str(key_path)):
-            with self.assertRaises(ValueError) as ctx:
-                rdp._load_cert_key_chain()
+        with (
+            override_settings(RDP_SIGN_CERT=str(cert_path), RDP_SIGN_KEY=str(key_path)),
+            self.assertRaises(ValueError) as ctx,
+        ):
+            rdp._load_cert_key_chain()
         self.assertIn("does not match", str(ctx.exception))

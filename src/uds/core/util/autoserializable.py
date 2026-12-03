@@ -104,7 +104,7 @@ def fernet_key(crypt_key: bytes) -> str:
         Key valid for Fernet (base64 encoded, 32 bytes long)
     """
     # Generate an URL-Safe base64 encoded 32 bytes key for Fernet
-    return base64.b64encode(hashlib.sha256(crypt_key).digest()).decode()
+    return base64.urlsafe_b64encode(hashlib.sha256(crypt_key).digest()).decode()
 
 
 # checker for autoserializable data
@@ -351,7 +351,9 @@ class _SerializableField(typing.Generic[T]):
                 else:  # Maybe it has a constructor that accepts a single value or is a callable...
                     value = typing.cast(collections.abc.Callable[..., typing.Any], self.obj_type)(value)
             except Exception as e:
-                raise ValueError(f"Field {self.name} cannot be set to {value} (type {self.obj_type.__name__})") from e
+                raise ValueError(
+                    f"Field {self.name} cannot be set to {value} (type {self.obj_type.__name__})"
+                ) from e
 
         instance._fields[self.name] = value
 
@@ -453,7 +455,9 @@ class ListField(_SerializableField[list[T]], list[T]):
         if data[0] != 1:
             raise ValueError("Invalid list data")
 
-        self.__set__(instance, [self._cast(i) for i in json.loads(data[1:])] if self._cast else json.loads(data[1:]))
+        self.__set__(
+            instance, [self._cast(i) for i in json.loads(data[1:])] if self._cast else json.loads(data[1:])
+        )
 
 
 class DictField(_SerializableField[dict[T, V]], dict[T, V]):
@@ -490,7 +494,11 @@ class DictField(_SerializableField[dict[T, V]], dict[T, V]):
             raise ValueError("Invalid dict data")
         self.__set__(
             instance,
-            (dict(self._cast(k, v) for k, v in json.loads(data[1:]).items()) if self._cast else json.loads(data[1:])),
+            (
+                dict(self._cast(k, v) for k, v in json.loads(data[1:]).items())
+                if self._cast
+                else json.loads(data[1:])
+            ),
         )
 
 
@@ -707,7 +715,9 @@ class AutoSerializable(Serializable, metaclass=_FieldNameSetter):
         checksum = zlib.crc32(data)
         # Compose header, that is V1_HEADER + checksum (4 bytes, big endian)
         header = (
-            HEADER_BASE + self.serialization_version.to_bytes(VERSION_SIZE, "big") + checksum.to_bytes(CRC_SIZE, "big")
+            HEADER_BASE
+            + self.serialization_version.to_bytes(VERSION_SIZE, "big")
+            + checksum.to_bytes(CRC_SIZE, "big")
         )
         # Return data processed with header
         return header + self.process_data(header, data)
@@ -722,7 +732,9 @@ class AutoSerializable(Serializable, metaclass=_FieldNameSetter):
 
         header = data[: len(HEADER_BASE) + VERSION_SIZE + CRC_SIZE]
         # extract version
-        self._serialization_version = int.from_bytes(header[len(HEADER_BASE) : len(HEADER_BASE) + VERSION_SIZE], "big")
+        self._serialization_version = int.from_bytes(
+            header[len(HEADER_BASE) : len(HEADER_BASE) + VERSION_SIZE], "big"
+        )
         # Extract checksum
         checksum = int.from_bytes(
             header[len(HEADER_BASE) + VERSION_SIZE : len(HEADER_BASE) + VERSION_SIZE + CRC_SIZE], "big"
@@ -785,7 +797,9 @@ class AutoSerializable(Serializable, metaclass=_FieldNameSetter):
         return True
 
     def __str__(self) -> str:
-        return ", ".join([f"{k}={v.obj_type.__name__}({v.__get__(self)})" for k, v in self._autoserializable_fields()])
+        return ", ".join(
+            [f"{k}={v.obj_type.__name__}({v.__get__(self)})" for k, v in self._autoserializable_fields()]
+        )
 
 
 class AutoSerializableCompressed(AutoSerializable):
