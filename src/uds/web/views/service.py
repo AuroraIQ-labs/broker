@@ -49,7 +49,11 @@ from uds.core.managers.userservice import UserServiceManager
 from uds.core.types.requests import ExtendedHttpRequest
 from uds.core.util import log
 from uds.core.util.config import GlobalConfig
-from uds.core.exceptions.services import ServiceNotReadyError, MaxServicesReachedError, ServiceAccessDeniedByCalendar
+from uds.core.exceptions.services import (
+    ServiceNotReadyError,
+    MaxServicesReachedError,
+    ServiceAccessDeniedByCalendar,
+)
 
 from uds.web.util import services
 from uds.web.util.services import get_services_info_dict
@@ -64,12 +68,15 @@ logger: logging.Logger = logging.getLogger(__name__)
 # Translated per request in _service_not_ready_percent: gettext() at import
 # time would pin the strings to the server default language
 _LAUNCH_PROGRESS: typing.Final[dict[types.services.ReadyStatus, str]] = {
-    types.services.ReadyStatus.USERSERVICE_NOT_READY:
-        gettext_noop("Your service is being created, please, wait for a few seconds while we complete it."),
-    types.services.ReadyStatus.USERSERVICE_NO_IP:
-        gettext_noop("The assigned machine is ready, waiting for it to get its network address."),
-    types.services.ReadyStatus.TRANSPORT_NOT_READY:
-        gettext_noop("The machine is ready, establishing connection."),
+    types.services.ReadyStatus.USERSERVICE_NOT_READY: gettext_noop(
+        "Your service is being created, please, wait for a few seconds while we complete it."
+    ),
+    types.services.ReadyStatus.USERSERVICE_NO_IP: gettext_noop(
+        "The assigned machine is ready, waiting for it to get its network address."
+    ),
+    types.services.ReadyStatus.TRANSPORT_NOT_READY: gettext_noop(
+        "The machine is ready, establishing connection."
+    ),
 }
 
 
@@ -77,15 +84,17 @@ def _service_not_ready_percent(code: types.services.ReadyStatus) -> tuple[int, s
     """Percent and message of a launch still being prepared for a ReadyStatus code"""
     # 25/50/75 come from the readiness stage; 0 covers any not-covered-yet stage
     param = code.as_percent()
-    message = gettext(_LAUNCH_PROGRESS.get(code) or _LAUNCH_PROGRESS[
-        types.services.ReadyStatus.USERSERVICE_NOT_READY
-    ])
+    message = gettext(
+        _LAUNCH_PROGRESS.get(code) or _LAUNCH_PROGRESS[types.services.ReadyStatus.USERSERVICE_NOT_READY]
+    )
     return (0 if param == 100 else param, message)
 
 
 @weblogin_required()
 @require_POST
-def transport_own_link(request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str) -> HttpResponse:
+def transport_own_link(
+    request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str
+) -> HttpResponse:
     def _response(
         url: str = "", percent: int = 100, error: typing.Any = "", message: str = ""
     ) -> dict[str, typing.Any]:
@@ -133,7 +142,9 @@ def transport_own_link(request: "ExtendedHttpRequestWithUser", service_id: str, 
 @weblogin_required()
 @never_cache
 @require_POST
-def user_service_enabler(request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str) -> HttpResponse:
+def user_service_enabler(
+    request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str
+) -> HttpResponse:
     return HttpResponse(
         json.dumps(services.enable_service(request, service_id=service_id, transport_id=transport_id)),
         content_type="application/json",
@@ -151,7 +162,9 @@ def closer(request: "ExtendedHttpRequest") -> HttpResponse:
 
 @weblogin_required()
 @never_cache
-def user_service_status(request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str) -> HttpResponse:
+def user_service_status(
+    request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str
+) -> HttpResponse:
     """
     Returns;
      'running' if not ready
@@ -167,7 +180,9 @@ def user_service_status(request: "ExtendedHttpRequestWithUser", service_id: str,
     message = ""
     # If service exists (meta or not)
     if UserServiceManager.manager().is_meta_service(service_id):
-        userservice = UserServiceManager.manager().locate_meta_service(user=request.user, id_metapool=service_id)
+        userservice = UserServiceManager.manager().locate_meta_service(
+            user=request.user, id_metapool=service_id
+        )
     else:
         userservice = UserServiceManager.manager().locate_user_service(
             user=request.user, userservice_id=service_id, create=False
@@ -207,13 +222,19 @@ def user_service_status(request: "ExtendedHttpRequestWithUser", service_id: str,
 @weblogin_required()
 @never_cache
 @require_POST
-def favorite_transport(request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str) -> HttpResponse:
+def favorite_transport(
+    request: "ExtendedHttpRequestWithUser", service_id: str, transport_id: str
+) -> HttpResponse:
     if not GlobalConfig.ENABLE_FAVORITE_TRANSPORTS.as_bool():
         return HttpResponseBadRequest()
 
     # Only a transport offered in the user's «Connections» menu can be the favorite
     for v in services.get_services_info_dict(request)["services"]:
-        if v["id"] == service_id and v["show_transports"] and any(t["id"] == transport_id for t in v["transports"]):
+        if (
+            v["id"] == service_id
+            and v["show_transports"]
+            and any(t["id"] == transport_id for t in v["transports"])
+        ):
             # service_id is 'F<pool_uuid>' or 'M<meta_uuid>' — strip the prefix, as favorite services do.
             request.user.set_favorite_transport(service_id[1:], transport_id)
             return HttpResponse(json.dumps(None), content_type="application/json")
@@ -260,7 +281,10 @@ def action(request: "ExtendedHttpRequestWithUser", service_id: str, action_strin
                     UserServiceManager.manager().request_logoff(userservice)
                     userservice.release()
             case "reset":
-                if userservice.service_pool.allow_users_reset and userservice.service_pool.service.get_type().can_reset:
+                if (
+                    userservice.service_pool.allow_users_reset
+                    and userservice.service_pool.service.get_type().can_reset
+                ):
                     logger.info("Resetting service")
                     rebuild = True
                     log.log(
@@ -305,7 +329,9 @@ def update_transport_ticket(
 
             # Update username andd password in ticket
             username = data.get("username", None) or None  # None if not present
-            password: str | bytes | None = data.get("password", None) or None  # If password is empty, set it to None
+            password: str | bytes | None = (
+                data.get("password", None) or None
+            )  # If password is empty, set it to None
             domain = data.get("domain", None) or None  # If empty string, set to None
             if domain and "." in domain:
                 username = f"{username}@{domain}"
@@ -314,7 +340,7 @@ def update_transport_ticket(
             if password:
                 password = CryptoManager.manager().symmetric_encrypt(password, scrambler)
 
-            def _is_ticket_valid(data: collections.abc.Mapping[str, typing.Any]) -> bool:
+            def _is_ticket_valid(data: collections.abc.Mapping[str, typing.Any], row_owner: str | None) -> bool:
 
                 if "ticket-info" in data:
                     try:
@@ -345,8 +371,22 @@ def update_transport_ticket(
                     return True
 
                 # Standard transport tickets (created by enable_service) carry
-                # the owner uuid in ``user``; only the owner may update them.
-                return not (data.get("user") and data.get("user") != request.user.uuid)
+                # the owner uuid in ``user``. SSO credential tokens
+                # (convert_to_credential_token) carry NO ``user`` key but their
+                # row owner is the userservice uuid: they may only be updated
+                # by the user that user service is assigned to. Tickets that
+                # declare a different user are refused. (No "not owned" case:
+                # every ticket updatable here has an owner, in data or in row.)
+                data_user = data.get("user")
+                if data_user:
+                    return data_user == request.user.uuid
+                if row_owner:
+                    userservice = models.UserService.objects.filter(uuid=row_owner).first()
+                    if userservice is not None and userservice.user is not None:
+                        return userservice.user.uuid == request.user.uuid
+                    # Unknown row owner: refuse, do not fall back to "anyone"
+                    return False
+                return False
 
             models.TicketStore.update(
                 uuid=ticket_id,
