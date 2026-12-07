@@ -1,4 +1,3 @@
-
 #
 # Copyright (c) 2012-2022 Virtual Cable S.L.
 # All rights reserved.
@@ -32,9 +31,12 @@ Author: Adolfo Gómez, dkmaster at dkmon dot com
 """
 
 # We use commit/rollback
+import datetime
 import time
 
 from uds.core.util.cache import Cache
+from uds.core.util.model import sql_now
+from uds.models.cache import Cache as DBCache
 
 from ...utils.test import UDSTransactionTestCase
 
@@ -101,3 +103,37 @@ class CacheTest(UDSTransactionTestCase):
             None,
             "Put a key and recover it once it has expired and has been cleaned",
         )
+
+
+class CacheAtomicTest(UDSTransactionTestCase):
+    """Cache.atomic serializes read-modify-write sequences."""
+
+    def test_atomic_increments(self) -> None:
+        cache = Cache("atomic-test")
+        cache.put("counter", 5)
+        result = cache.atomic("counter", lambda current: (current or 0) + 1)
+        self.assertEqual(result, 6)
+        self.assertEqual(cache.get("counter"), 6)
+
+    def test_atomic_creates_when_absent(self) -> None:
+        cache = Cache("atomic-test")
+        result = cache.atomic("new-counter", lambda current: (current or 0) + 1)
+        self.assertEqual(result, 1)
+        self.assertEqual(cache.get("new-counter"), 1)
+
+    def test_atomic_none_removes(self) -> None:
+        cache = Cache("atomic-test")
+        cache.put("doomed", "value")
+        result = cache.atomic("doomed", lambda current: None)
+        self.assertIsNone(result)
+        self.assertIsNone(cache.get("doomed"))
+
+    def test_atomic_expires_as_absent(self) -> None:
+        cache = Cache("atomic-test")
+        cache.put("short-lived", 100, validity=1)
+        # Force expiry
+        row = DBCache.objects.get(owner="atomic-test")
+        row.created = sql_now() - datetime.timedelta(seconds=10)
+        row.save(update_fields=["created"])
+        result = cache.atomic("short-lived", lambda current: (current or 0) + 1)
+        self.assertEqual(result, 1)

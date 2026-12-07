@@ -229,7 +229,11 @@ class Login(Handler):
                 # for regular users (sleep + fail counter).
                 time.sleep(3)  # Wait 3 seconds if credentials fails for "protection"
                 # And store in cache for blocking for a while if fails
-                fail_cache.put(self._request.ip, fails + 1, GlobalConfig.LOGIN_BLOCK.as_int())
+                fail_cache.atomic(
+                    self._request.ip,
+                    lambda current: (current or 0) + 1,
+                    validity=GlobalConfig.LOGIN_BLOCK.as_int(),
+                )
                 return Login.result(error="Invalid credentials")
 
             # Will raise an exception if no auth found
@@ -268,10 +272,18 @@ class Login(Handler):
                 # Sleep a while here to "prottect"
                 time.sleep(3)  # Wait 3 seconds if credentials fails for "protection"
                 # And store in cache for blocking for a while if fails
-                fail_cache.put(self._request.ip, fails + 1, GlobalConfig.LOGIN_BLOCK.as_int())
+                fail_cache.atomic(
+                    self._request.ip,
+                    lambda current: (current or 0) + 1,
+                    validity=GlobalConfig.LOGIN_BLOCK.as_int(),
+                )
                 # And count toward the per-user block (shared with web path)
                 if auth.get_instance().block_user_on_failures is True:
-                    user_tries_cache.put(user_tries_key, user_tries + 1, GlobalConfig.LOGIN_BLOCK.as_int())
+                    user_tries_cache.atomic(
+                        user_tries_key,
+                        lambda current: (current or 0) + 1,
+                        validity=GlobalConfig.LOGIN_BLOCK.as_int(),
+                    )
 
                 return Login.result(error=auth_result.errstr or "Invalid credentials")
 

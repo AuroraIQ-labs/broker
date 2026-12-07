@@ -158,6 +158,85 @@ class Cache:
         """
         return self.get(key)
 
+    def atomic(
+        self,
+        skey: KeyType,
+        updater: collections.abc.Callable[[typing.Any], typing.Any],
+        validity: int | None = None,
+    ) -> typing.Any:
+        """Atomically read-modify-write a cached value.
+
+        ``updater`` receives the current value (or ``default``-equivalent None
+        if absent/expired) and returns the new one; the write is serialized
+        against concurrent updates of the same key with select_for_update
+        inside a transaction, so concurrent callers cannot lose updates.
+        Returns the new value.
+
+        Note: unlike get()/put(), this is designed for counters and similar
+        read-modify-write sequences (login failure counters, budgets, ...).
+        """
+        validity = validity if validity is not None else self._timeout
+        key = self._get_key(skey)
+        for _attempt in range(5):
+            try:
+                with transaction.atomic():
+                    try:
+                        row = DBCache.objects.select_for_update().get(pk=key)
+                    except DBCache.DoesNotExist:
+                        row = None
+
+                    now = sql_now()
+                    current: typing.Any = None
+                    if row is not None:
+                        # Expired rows behave as absent
+                        if now > row.created + datetime.timedelta(seconds=row.validity):
+                            row = None
+                        else:
+                            try:
+                                current = Cache._deserializer(row.value)
+                            except Exception:
+                                current = None
+
+                    new_value = updater(current)
+                    if new_value is None:
+                        if row is not None:
+                            row.delete()
+                        return None
+
+                    value_str = Cache._serializer(new_value)
+                    if row is not None:
+                        row.value = value_str
+                        row.created = now
+                        row.validity = validity
+                        row.save(update_fields=["value", "created", "validity"])
+                    else:
+                        try:
+                            # Savepoint: a pk race with a concurrent creator only
+                            # rolls back this create, not the outer transaction
+                            with transaction.atomic():
+                                DBCache.objects.create(
+                                    owner=self._owner,
+                                    key=key,
+                                    value=value_str,
+                                    created=now,
+                                    validity=validity,
+                                )
+                        except Exception:
+                            logger.info("Cache key %s created concurrently, retrying update", key)
+                            continue  # lost the create race: retry with the winner's row locked
+                    return new_value
+            except Exception:
+                logger.info("Cache atomic update of key %s conflicted, retrying", key)
+                continue
+        # Could not serialize after the retries (extreme contention): fall back
+        # to a plain (possibly racy) write
+        fallback = updater(self.get(skey))
+        if fallback is None:
+            self.remove(skey)
+        else:
+            self.put(skey, fallback, validity)
+        return fallback
+
     def remove(self, skey: KeyType) -> bool:
         """
         Removes an stored cached item
