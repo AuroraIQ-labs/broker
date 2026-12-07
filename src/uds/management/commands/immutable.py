@@ -49,6 +49,7 @@ from django.core.management.base import BaseCommand
 
 from uds.core.audit.immutable import ImmutableLogger
 from uds.core.audit.immutable import content_from_bytes
+from uds.core.audit.stamping.dummy import DummyStampProvider
 from uds.core.util import model
 from uds.core.util.config import GlobalConfig
 from uds.models.immutable_log import ImmutableLog
@@ -310,9 +311,42 @@ class Command(BaseCommand):
     # -- readable export (verified + unpickled + formatted) -----------------
 
     def _export_readable(self, fmt: str, filter_type: str) -> None:
-        """Walk the verified chain, unpickle matching entries, export formatted."""
+        """Walk the verified chain, unpickle matching entries, export formatted.
+
+        Anchors (genesis + re-anchors) are verified explicitly before any
+        unpickling: without this, a DB-writable attacker could rewrite the
+        whole history (the hash chain is recomputable) and the walk below
+        would happily unpickle the forged records. With a real TSA configured,
+        this fails closed when the TSA cannot be reached; with the dummy
+        provider (no TSA URL configured) the verification is only as strong
+        as the broker itself, which is reported in the output.
+        """
         match_types = _FILTERS[filter_type]
         formatter_cls = _FORMATTERS[filter_type]
+
+        # Verify anchors BEFORE unpickling anything (genesis TSA token +
+        # every re-anchor token). verified_entries() skips anchor token
+        # verification when no provider is given, so we pass the configured
+        # one and check its nature.
+        provider = ImmutableLogger._get_stamp_provider()
+        using_real_tsa = not isinstance(provider, DummyStampProvider)
+        genesis_provider = provider if using_real_tsa else None
+        ok, msg = ImmutableLogger.verify(genesis_provider=genesis_provider)
+        if not ok:
+            self.stdout.write(self.style.ERROR(f"Immutable log chain verification FAILED: {msg}"))
+            self.stdout.write(
+                self.style.ERROR("Export aborted: refusing to unpickle entries from an unverifiable chain.")
+            )
+            return
+
+        if not using_real_tsa:
+            self.stdout.write(
+                self.style.WARNING(
+                    "No TSA provider configured: anchor tokens are NOT externally verified "
+                    "(dummy provider). Export is derived from chain-consistent data only; "
+                    "configure a TSA URL for external anchoring."
+                )
+            )
 
         self.stderr.write(f'Walking verified chain for "{filter_type}"...')
         self.stderr.flush()
