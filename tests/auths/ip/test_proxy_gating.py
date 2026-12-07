@@ -34,7 +34,7 @@ from types import SimpleNamespace
 from uds import models
 from uds.auths.InternalDB.authenticator import InternalDBAuth
 from uds.auths.IP.authenticator import IPAuth
-from uds.core import auths, types as core_types
+from uds.core import auths, environment, exceptions, types as core_types
 
 from ...fixtures import authenticators as fixtures_authenticators
 from ...utils.test import UDSTestCase
@@ -45,9 +45,7 @@ PROXY_REPORTED = "10.0.0.5"
 
 def _request(ip: str, ip_proxy: str) -> "core_types.requests.ExtendedHttpRequest":
     # Minimal stand-in for the request attributes the identity-ip helper reads
-    return typing.cast(
-        "core_types.requests.ExtendedHttpRequest", SimpleNamespace(ip=ip, ip_proxy=ip_proxy)
-    )
+    return typing.cast("core_types.requests.ExtendedHttpRequest", SimpleNamespace(ip=ip, ip_proxy=ip_proxy))
 
 
 class IPAuthProxyGatingTest(UDSTestCase):
@@ -89,10 +87,22 @@ class IPAuthProxyGatingTest(UDSTestCase):
         auth = self._ip_auth(accepts_proxy=False, trusted_proxies="*")
         self.assertEqual(auth.get_ip(_request(PEER, PROXY_REPORTED)), PEER)
 
-    def test_empty_trusted_networks_keep_forwarded_value(self) -> None:
-        # Empty behaves like the old 'accept everything' mode
+    def test_empty_trusted_networks_ignore_forwarded_value(self) -> None:
+        """
+        Fail closed: 'Accept proxy' with no trusted networks configured must
+        NOT use the forwarded value (empty config must not widen trust).
+        """
         auth = self._ip_auth(accepts_proxy=True, trusted_proxies="")
-        self.assertEqual(auth.get_ip(_request(PEER, PROXY_REPORTED)), PROXY_REPORTED)
+        self.assertEqual(auth.get_ip(_request(PEER, PROXY_REPORTED)), PEER)
+
+    def test_initialize_refuses_accepts_proxy_without_networks(self) -> None:
+        """Saving an authenticator with 'Accept proxy' and no networks fails
+        (the admin interface instantiates the module with the form values,
+        and __init__ runs initialize(values) with them)."""
+        env = environment.Environment.testing_environment()
+        values = {"accepts_proxy": "true", "trusted_proxies": ""}
+        with self.assertRaises(exceptions.auth.AuthenticatorException):
+            IPAuth(env, values, uuid="x")
 
     def test_spoofed_identity_is_rejected_on_authenticate(self) -> None:
         # End to end: with restricted proxies, the XFF-supplied value can no

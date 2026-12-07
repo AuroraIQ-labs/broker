@@ -36,6 +36,7 @@ import typing
 from django.utils.translation import gettext_noop as _
 
 from uds.core import auths
+from uds.core import exceptions
 from uds.core import types
 from uds.core.types.states import State
 from uds.core.ui import gui
@@ -102,13 +103,36 @@ class IPAuth(auths.Authenticator):
 
         The forwarded value (ip_proxy) is only honored when 'Accept proxy' is
         checked AND the direct peer address belongs to the trusted proxy
-        networks configured (the default '*' keeps the pre-existing behavior
-        of accepting forwarded values from any peer)."""
+        networks configured. Fails closed: 'Accept proxy' without explicit
+        networks ignores the forwarded value (an unset configuration must not
+        silently widen trust to any peer; '*' remains the documented, checked
+        explicit opt-in).
+        """
         if self.accepts_proxy.as_bool():
             trusted_networks = self.trusted_proxies.value.strip()
-            if not trusted_networks or net.contains(trusted_networks, request.ip):
+            if trusted_networks and net.contains(trusted_networks, request.ip):
                 return request.ip_proxy
+            if not trusted_networks:
+                logger.warning(
+                    "IP authenticator accepts_proxy is enabled but no trusted proxy networks are configured: "
+                    "ignoring forwarded addresses (configure them to use a proxy)"
+                )
         return request.ip
+
+    @typing.override
+    def initialize(self, values: "types.core.ValuesType") -> None:
+        """
+        Validation: 'Accept proxy' REQUIRES explicit trusted proxy networks
+        (accepting forwarded ip headers without restricting their source is
+        an identity-spoofing vector). Empty default is stored as-is; '*' is
+        kept as the documented explicit wildcard (discouraged, and flagged
+        by the ipauth-proxy-unrestricted automatic check).
+        """
+        if values and self.accepts_proxy.as_bool() and not self.trusted_proxies.value.strip():
+            raise exceptions.auth.AuthenticatorException(
+                "Accept proxy requires the trusted proxy networks to be configured"
+            )
+        return super().initialize(values)
 
     def get_ip(self, request: "types.requests.ExtendedHttpRequest") -> str:
         ip = self._identity_ip(request)
