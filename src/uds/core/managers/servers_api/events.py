@@ -160,7 +160,22 @@ def process_logout(server: "models.Server", data: dict[str, typing.Any]) -> typi
 
     # An empty session_id means the sender does not know which session ended: closing
     # every open session would also close unrelated ones.
+    # A NAMED session_id that belongs to no session of this user service (open
+    # or already closed) is refused: any registered server can currently post
+    # logout events for any user service uuid (there is no server<->userservice
+    # binding yet), so a bogus session id must not close (and through release(),
+    # free) a victim's service. Session ids are random: guessing one is not
+    # practical. Repeated logouts of an already-closed session stay idempotent
+    # (close keeps the first end time).
     if session_id:
+        if not userservice.sessions.filter(session_id=session_id).exists():
+            logger.error(
+                "Logout event from server %s for user service %s ignored: session %s does not belong to it",
+                server.hostname,
+                userservice.uuid,
+                session_id,
+            )
+            return rest_result("error", error="Session does not belong to this user service")
         userservice.end_session(session_id)
 
     if userservice.in_use:  # If already logged out, do not add a second logout (windows does this i.e.)

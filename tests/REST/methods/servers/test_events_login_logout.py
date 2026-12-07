@@ -235,6 +235,60 @@ class ServerEventsLoginLogoutTest(rest.test.RESTTestCase):
         self.assertIsNotNone(self.user_service_managed.sessions.get(session_id=closing_session_id).end)
         self.assertIsNone(self.user_service_managed.sessions.get(session_id=open_session_id).end)
 
+    def test_logout_with_fabricated_session_id_is_refused(self) -> None:
+        """
+        A logout naming a session that never existed for this user service is
+        refused with an error result (the userservice is NOT released).
+        """
+        session_id = self.user_service_managed.start_session()
+        response = self.client.rest_post(
+            "/servers/event",
+            data={
+                "token": servers_fixtures.raw_token(self.server),
+                "type": "logout",
+                "userservice_uuid": self.user_service_managed.uuid,
+                "username": "local_user_name",
+                "session_id": "0123456789abcdef0123456789abcdef",  # never created
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"], "error")
+        session = self.user_service_managed.sessions.get(session_id=session_id)
+        self.assertIsNone(session.end)  # Still open
+
+    def test_logout_with_foreign_userservice_session_id_is_refused(self) -> None:
+        """
+        A session id belonging to ANOTHER user service is refused for this one.
+        """
+        foreign_session_id = self.user_service_managed.start_session()
+        response = self.client.rest_post(
+            "/servers/event",
+            data={
+                "token": servers_fixtures.raw_token(self.server),
+                "type": "login",
+                "userservice_uuid": self.userservice_unmanaged.uuid,
+                "username": "local_user_name",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("session_id", response.json()["result"])
+
+        response = self.client.rest_post(
+            "/servers/event",
+            data={
+                "token": servers_fixtures.raw_token(self.server),
+                "type": "logout",
+                "userservice_uuid": self.userservice_unmanaged.uuid,
+                "username": "local_user_name",
+                "session_id": foreign_session_id,  # belongs to user_service_managed
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"], "error")
+        # The foreign session stays open
+        session = self.user_service_managed.sessions.get(session_id=foreign_session_id)
+        self.assertIsNone(session.end)
+
     def test_logout_keeps_the_end_time_of_a_session_already_closed(self) -> None:
         session_id = self.user_service_managed.start_session()
         session = self.user_service_managed.sessions.get(session_id=session_id)
