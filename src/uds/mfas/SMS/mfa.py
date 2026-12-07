@@ -30,6 +30,7 @@ Author: Adolfo Gómez, dkmaster at dkmon dot com
 
 import logging
 import re
+import urllib.parse
 import typing
 
 import requests.auth
@@ -286,7 +287,17 @@ class SMSMFA(mfas.MFA):
         code: str,
         phone: str,
     ) -> str:
-        return self._transform_placeholders(self.url_pattern.value, username, real_name, code, phone)
+        # Placeholder values are percent-encoded so a value containing url
+        # metacharacters (?, &, #, spaces, ...) cannot alter the structure of
+        # the outgoing request url. The pattern itself (admin-configured) is
+        # left untouched.
+        return self._transform_placeholders(
+            self.url_pattern.value,
+            urllib.parse.quote(username, safe=""),
+            urllib.parse.quote(real_name, safe=""),
+            urllib.parse.quote(code, safe=""),
+            urllib.parse.quote(phone, safe=""),
+        )
 
     def ask_for_otp(self, request: "ExtendedHttpRequest") -> bool:
         """
