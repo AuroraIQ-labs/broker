@@ -192,7 +192,7 @@ class ServerRegisterBase(Handler):
 
 
 class ServerRegister(ServerRegisterBase):
-    ROLE = consts.Role.STAFF
+    ROLE = consts.Role.ADMIN
 
     PATH = "servers"
     NAME = "register"

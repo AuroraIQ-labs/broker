@@ -43,9 +43,6 @@ from ....utils import random_ip_v6
 from ....utils import random_mac
 from ....utils import rest
 
-if typing.TYPE_CHECKING:
-    from ...utils.test import UDSHttpResponse
-
 logger: logging.Logger = logging.getLogger(__name__)
 
 
@@ -56,6 +53,7 @@ class ServerRegisterTest(rest.test.RESTTestCase):
 
     _data: dict[str, typing.Any]
 
+    @typing.override
     def setUp(self) -> None:
         super().setUp()
         self._data = {
@@ -68,7 +66,7 @@ class ServerRegisterTest(rest.test.RESTTestCase):
             "log_level": types.log.LogLevel.INFO.value,
             "mac": random_mac(),
         }
-        self.login(as_admin=False)  # As staff
+        self.login(as_admin=True)  # Registration is ADMIN-only
 
     def ip_type_os_generator(self) -> collections.abc.Generator[tuple[str, int, str], None, None]:
         for ip_v in 4, 6:
@@ -81,7 +79,6 @@ class ServerRegisterTest(rest.test.RESTTestCase):
         """
         Test server rest api registration
         """
-        response: UDSHttpResponse
 
         for ip, type, os in self.ip_type_os_generator():
             self._data["hostname"] = random_hostname()
@@ -145,7 +142,6 @@ class ServerRegisterTest(rest.test.RESTTestCase):
         Test the optional timezone field: legacy clients (no timezone) must
         keep working, and servers reporting it get it stored as a property.
         """
-        response: UDSHttpResponse
 
         self._data["hostname"] = random_hostname()
         self._data["ip"] = random_ip_v4()
@@ -270,6 +266,53 @@ class ServerRegisterTest(rest.test.RESTTestCase):
         server = models.Server.objects.get(token_hash=models.Server.hash_token(body["result"]))
         self.assertEqual(server.certificate, cert_pem)
 
+    def test_registration_requires_admin(self) -> None:
+        """
+        servers/register is ADMIN-only: staff gets 403 for ANY server type
+        (the route no longer issues bearer tokens to staff), while admin
+        succeeds.
+        """
+        self._data["hostname"] = random_hostname()
+        self._data["ip"] = random_ip_v4()
+        self._data["type"] = types.servers.ServerType.SERVER.value
+        self._data["os"] = types.os.KnownOS.LINUX.value[0]
+
+        # As staff: role-denied before any validation
+        self.login(as_admin=False)
+        response = self.client.rest_post(
+            "servers/register",
+            data=self._data,
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+        # As admin: accepted
+        self.login(as_admin=True)
+        response = self.client.rest_post(
+            "servers/register",
+            data=self._data,
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        token = response.json()["result"]
+        server = models.Server.objects.get(token_hash=models.Server.hash_token(token))
+        self.assertEqual(server.type, types.servers.ServerType.SERVER.value)
+
+        # Tunnel and actor types also register fine as admin
+        for server_type in (types.servers.ServerType.TUNNEL, types.servers.ServerType.ACTOR):
+            self._data["hostname"] = random_hostname()
+            self._data["ip"] = random_ip_v4()
+            self._data["type"] = server_type.value
+            response = self.client.rest_post(
+                "servers/register",
+                data=self._data,
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+            token = response.json()["result"]
+            server = models.Server.objects.get(token_hash=models.Server.hash_token(token))
+            self.assertEqual(server.type, server_type.value)
+
     def test_register_no_certificate_legacy_and_tunnel(self) -> None:
         """
         Without request_certificate and without a client cert, registration
@@ -291,7 +334,9 @@ class ServerRegisterTest(rest.test.RESTTestCase):
         server = models.Server.objects.get(token_hash=models.Server.hash_token(body["result"]))
         self.assertEqual(server.certificate, "")
 
-        # Tunnel asking for a cert: still no generation, registration valid
+        # Tunnel asking for a cert: still no generation, registration valid.
+        # Tunnel registration is ADMIN-only on this route, so switch to admin.
+        self.login(as_admin=True)
         self._data["ip"] = random_ip_v4()
         self._data["type"] = types.servers.ServerType.TUNNEL.value
         self._data["request_certificate"] = True
