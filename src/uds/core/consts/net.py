@@ -45,3 +45,6 @@ REACHABILITY_CACHE_TIMEOUT: typing.Final[int] = 5  # In seconds
 
 # Default UDS Registerd Server listen port
 SERVER_DEFAULT_LISTEN_PORT: typing.Final[int] = 43910
+
+# Maximum length accepted for a hostname/ip field (RFC 1035 hostname limit)
+MAX_HOST_LENGTH: typing.Final[int] = 255

@@ -34,6 +34,8 @@ import datetime
 import json
 import typing
 
+from uds.core import consts
+from uds.core.util import net
 from uds.core.util.model import sql_now
 
 if typing.TYPE_CHECKING:
@@ -42,12 +44,32 @@ if typing.TYPE_CHECKING:
 
 @dataclasses.dataclass(frozen=True)
 class TunnelTicketRemote:
+    """A tunnel remote destination (host/ip + port).
+
+    Validation is deliberately format-only: the provider plane often does not
+    know the current address of a machine (or knows it only partially), so the
+    value reported by the actor/osmanager plane cannot be cross-checked against
+    it. We just refuse destinations that are syntactically invalid, so a
+    compromised/careless actor plane cannot smuggle junk (urls, metacharacters,
+    oversized strings) into the tunnel destination field.
+    """
+
     host: str
     port: int
 
     extra: dict[str, typing.Any] = dataclasses.field(
         default_factory=dict[str, typing.Any]
     )  # Extra data that can be used for future extensions
+
+    def __post_init__(self) -> None:
+        # Empty host is allowed: it means "use the userservice known ip"
+        # (filled later at TunnelTicket.from_dict / create_for_tunnel).
+        if self.host != "" and (
+            len(self.host) > consts.net.MAX_HOST_LENGTH or not net.is_valid_host(self.host)
+        ):
+            raise ValueError(f"Invalid tunnel remote host: {self.host!r}")
+        if not (0 <= self.port <= 65535):
+            raise ValueError(f"Invalid tunnel remote port: {self.port!r}")
 
     def as_dict(self) -> dict[str, typing.Any]:
         """Returns a dict representation of the remote"""
