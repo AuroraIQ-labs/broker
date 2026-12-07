@@ -178,7 +178,9 @@ class StorageAsDict(collections.abc.MutableMapping[str, typing.Any]):
         fltr_params = {"owner": self._owner}
         if self._group:
             fltr_params["attr1"] = self._group
-        return typing.cast("models.QuerySet[DBStorage]", self._db(skip_locked=skip_locked).filter(**fltr_params))
+        return typing.cast(
+            "models.QuerySet[DBStorage]", self._db(skip_locked=skip_locked).filter(**fltr_params)
+        )
 
     def _key(self, key: str, old_method: bool = False) -> str:
         if key[0] == "#":
@@ -220,7 +222,9 @@ class StorageAsDict(collections.abc.MutableMapping[str, typing.Any]):
         dbk = self._key(key)
         data = _encode_value(key, value)
         # ignores return value, we don't care if it was created or updated
-        DBStorage.objects.update_or_create(key=dbk, defaults={"data": data, "attr1": self._group, "owner": self._owner})
+        DBStorage.objects.update_or_create(
+            key=dbk, defaults={"data": data, "attr1": self._group, "owner": self._owner}
+        )
 
     @typing.override
     def __delitem__(self, key: str) -> None:
@@ -372,7 +376,9 @@ class Storage:
                 if use_old_method:
                     # Remove and re-create with new key
                     c.delete()
-                    DBStorage.objects.create(key=self.get_key(skey), owner=self._owner, data=c.data, attr1=c.attr1)
+                    DBStorage.objects.create(
+                        key=self.get_key(skey), owner=self._owner, data=c.data, attr1=c.attr1
+                    )
 
                 if from_pickle:
                     return val
@@ -405,6 +411,71 @@ class Storage:
         if v:
             return pickle.loads(typing.cast(bytes, v))  # nosec: This is e controled pickle loading
         return None
+
+    def update_pickled(
+        self,
+        skey: str | bytes,
+        updater: collections.abc.Callable[[typing.Any], typing.Any],
+    ) -> typing.Any:
+        """Atomically read-modify-write a pickled value.
+
+        The read and the write are serialized against concurrent writers of the
+        same key with a row lock (select_for_update inside a transaction):
+        ``updater`` receives the current value (or None if absent) and returns
+        the new one; returning None removes the entry. When the entry does not
+        exist and two writers race to create it, the loser retries with the
+        winner's row locked, so no update is lost. Returns the new value.
+        """
+        key = self.get_key(skey)
+        for _attempt in range(5):
+            try:
+                with transaction.atomic():
+                    try:
+                        row = DBStorage.objects.select_for_update().get(pk=key)
+                    except DBStorage.DoesNotExist:
+                        row = None
+                    current: typing.Any = None
+                    if row is not None:
+                        try:
+                            current = pickle.loads(  # nosec: controlled pickle loading
+                                codecs.decode(row.data.encode(), "base64")
+                            )
+                        except Exception:
+                            current = None
+                    new_value = updater(current)
+                    if new_value is None:
+                        if row is not None:
+                            row.delete()
+                        return None
+                    data_encoded = base64.b64encode(
+                        pickle.dumps(new_value, protocol=pickle.HIGHEST_PROTOCOL)
+                    ).decode()
+                    if row is not None:
+                        row.data = data_encoded
+                        row.save(update_fields=["data"])
+                    else:
+                        try:
+                            # Savepoint: a pk race with a concurrent creator only
+                            # rolls back this create, not the outer transaction
+                            with transaction.atomic():
+                                DBStorage.objects.create(
+                                    owner=self._owner, key=key, data=data_encoded, attr1=""
+                                )
+                        except Exception:
+                            logger.info("Storage key %s created concurrently, retrying update", key)
+                            continue  # lost the create race: retry with the winner's row locked
+                    return new_value
+            except Exception:  # nosec: retried below, bounded
+                logger.info("Storage update of key %s conflicted, retrying", key)
+                continue
+        # Could not serialize after the retries (extreme contention): fall back
+        # to a plain (possibly racy) write so the failure is still recorded
+        fallback = updater(self.read_pickled(skey))
+        if fallback is None:
+            self.remove(skey)
+        else:
+            self.save_pickled(skey, fallback)
+        return fallback
 
     def read_pickle_by_attr1(self, attr1: str, for_update: bool = False) -> typing.Any:
         try:

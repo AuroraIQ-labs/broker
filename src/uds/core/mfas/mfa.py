@@ -303,17 +303,14 @@ class MFA(Module):
     def _budget_key(userid: str) -> str:
         return "mfa-attempts:" + userid
 
-    def _budget(self, userid: str) -> int:
-        """
-        Failed attempts spent by the user on this provider.
+    def _budget_from_data(self, data: typing.Any) -> int | None:
+        """Spent budget from a stored (failed_attempts, last_failure) record.
 
-        The budget lives apart from the code and is per user and provider: a new code does not
-        reset it, and nothing else does except a success or the end of the lock. Once spent,
-        it blocks for consts.auth.MFA_LOCK_SECONDS after the last failure, then it starts again.
+        Returns the still-unexpired spent count, or None when the budget has
+        been reset (expired lock or no record).
         """
-        data = self.storage.read_pickled(self._budget_key(userid))
         if not data:
-            return 0
+            return None
         failed_attempts, last_failure = data
         if int(failed_attempts) < config.GlobalConfig.MAX_LOGIN_TRIES.as_int():
             return int(failed_attempts)
@@ -322,7 +319,17 @@ class MFA(Module):
             and last_failure + datetime.timedelta(seconds=consts.auth.MFA_LOCK_SECONDS) > sql_now()
         ):
             return int(failed_attempts)
-        return 0
+        return None
+
+    def _budget(self, userid: str) -> int:
+        """
+        Failed attempts spent by the user on this provider.
+
+        The budget lives apart from the code and is per user and provider: a new code does not
+        reset it, and nothing else does except a success or the end of the lock. Once spent,
+        it blocks for consts.auth.MFA_LOCK_SECONDS after the last failure, then it starts again.
+        """
+        return self._budget_from_data(self.storage.read_pickled(self._budget_key(userid))) or 0
 
     def _check_budget(self, userid: str) -> None:
         """
@@ -336,10 +343,17 @@ class MFA(Module):
         """
         Counts a failed code. When it spends the budget, the pending code is voided and this raises.
         Providers that validate on their own (TOTP, RADIUS) call it on every rejected code.
+
+        The read-modify-write is serialized through Storage.update_pickled
+        (row lock inside a transaction), so concurrent failures of the same
+        user each count (no lost updates).
         """
-        failed_attempts = self._budget(userid) + 1
-        self.storage.remove(self._budget_key(userid))
-        self.storage.save_pickled(self._budget_key(userid), (failed_attempts, sql_now()))
+
+        def _bump(data: typing.Any) -> tuple[int, datetime.datetime]:
+            return (self._budget_from_data(data) or 0) + 1, sql_now()
+
+        new_data = self.storage.update_pickled(self._budget_key(userid), _bump)
+        failed_attempts = int(new_data[0])
         if failed_attempts >= config.GlobalConfig.MAX_LOGIN_TRIES.as_int():
             self._remove_data(userid)
             raise exceptions.auth.MFAError("Too many invalid MFA code attempts")
