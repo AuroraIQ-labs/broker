@@ -65,7 +65,9 @@ def restrain_server(func: collections.abc.Callable[..., bool]) -> collections.ab
             return func(self, *args, **kwargs)
         except Exception as e:
             restrained_until = sql_now() + datetime.timedelta(seconds=consts.system.FAILURE_TIMEOUT)
-            logger.error("Error executing %s: %s. Server restrained until %s", func.__name__, e, restrained_until)
+            logger.error(
+                "Error executing %s: %s. Server restrained until %s", func.__name__, e, restrained_until
+            )
             self.server.set_restrained_until(restrained_until)  # Block server for a while
             return False
 
@@ -78,7 +80,7 @@ class ServerApiRequester:
     hash: str
 
     def __init__(self, server: "models.Server") -> None:
-        self.hash = typing.cast(str, server.token_hash)
+        self.hash = server.token_hash
         self.server = server
         self.cache = cache.Cache("serverapi:" + server.uuid)
 
@@ -91,11 +93,21 @@ class ServerApiRequester:
         """
         min_server_version = min_server_version or consts.system.MIN_SERVER_VERSION
         if self.server.version < min_server_version:
-            raise Exception(f"Server version {self.server.version} is lower than minimum required {min_server_version}")
-        # If server has a cert, save it to a file
+            raise Exception(
+                f"Server version {self.server.version} is lower than minimum required {min_server_version}"
+            )
+        # Fail closed: no registered certificate, no request. The channel
+        # carries the auth-hash header and its responses drive assignment
+        # decisions, so an unverified TLS endpoint is not acceptable (same
+        # policy as the actor-direction comms client). Legacy 4.x servers
+        # that registered without a certificate cannot be managed remotely
+        # until they re-register with one (request_certificate or their own).
         verify: str | bool = False
         try:
-            if self.server.certificate:
+            if not self.server.certificate:
+                raise Exception(
+                    f"Server {self.server.hostname} has no registered certificate; refusing unverified connection"
+                )
                 # Generate temp file, and delete it after
                 with tempfile.NamedTemporaryFile("w", delete=False) as f:
                     f.write(self.server.certificate)  # Save cert
@@ -147,7 +159,9 @@ class ServerApiRequester:
                 url, timeout=(consts.net.DEFAULT_CONNECT_TIMEOUT, consts.net.DEFAULT_REQUEST_TIMEOUT)
             )
             if not response.ok:
-                logger.error("Error requesting %s from server %s: %s", method, self.server.hostname, response.text)
+                logger.error(
+                    "Error requesting %s from server %s: %s", method, self.server.hostname, response.text
+                )
                 return None
 
             return response.json()
@@ -162,7 +176,9 @@ class ServerApiRequester:
                 url, json=data, timeout=(consts.net.DEFAULT_CONNECT_TIMEOUT, consts.net.DEFAULT_REQUEST_TIMEOUT)
             )
             if not response.ok:
-                logger.error("Error requesting %s from server %s: %s", method, self.server.hostname, response.text)
+                logger.error(
+                    "Error requesting %s from server %s: %s", method, self.server.hostname, response.text
+                )
                 return None
 
             return response.json()
@@ -196,7 +212,9 @@ class ServerApiRequester:
         return True
 
     @restrain_server
-    def notify_preconnect(self, userservice: "models.UserService", info: "types.connections.ConnectionData") -> bool:
+    def notify_preconnect(
+        self, userservice: "models.UserService", info: "types.connections.ConnectionData"
+    ) -> bool:
         """
         Notifies preconnect to server, if this allows it
 

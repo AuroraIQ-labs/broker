@@ -1,0 +1,35 @@
+#
+# Copyright (c) 2026 Virtual Cable S.L.U.
+# All rights reserved.
+#
+"""ServerApiRequester must fail closed without a registered certificate."""
+
+import typing
+
+from tests.fixtures import servers as servers_fixtures
+from tests.utils.test import UDSTestCase
+from uds.core.managers.servers_api import requester
+
+
+class RequesterFailClosedTest(UDSTestCase):
+    def _server(self, certificate: str) -> "typing.Any":
+        server = servers_fixtures.create_server()
+        server.certificate = certificate
+        server.save(update_fields=["certificate"])
+        return server
+
+    def test_setup_session_without_certificate_is_refused(self) -> None:
+        server = self._server("")
+        with (
+            self.assertRaisesRegex(Exception, "no registered certificate"),
+            requester.ServerApiRequester(server).setup_session(),
+        ):
+            pass  # pragma: no cover - never reached
+
+    def test_setup_session_with_certificate_yields_session(self) -> None:
+        from uds.core.util import security
+
+        _private_key, cert_pem, _password = security.create_self_signed_cert("10.0.0.9", with_password=True)
+        server = self._server(cert_pem)
+        with requester.ServerApiRequester(server).setup_session() as session:
+            self.assertIsNotNone(session)
