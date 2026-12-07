@@ -84,10 +84,22 @@ def log_use(
         servicepool_name: Name of the servicepool (if any)
 
     """
-    src_ip = "unknown" if src_ip is None else src_ip
-    src_user = "unknown" if src_user is None else src_user
-    userservice_name = "unknown" if userservice_name is None else userservice_name
-    servicepool_name = "unknown" if servicepool_name is None else servicepool_name
+
+    # Actor-supplied fields must not break the pipe-delimited record: '|'
+    # would forge extra columns and newlines would split the record (use.log
+    # parsers and the DB mirror of this log are line/pipe oriented). Replace
+    # them instead of dropping the whole field.
+    def _sanitize(value: str) -> str:
+        return value.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+    src_ip = _sanitize("unknown" if src_ip is None else src_ip)
+    src_user = _sanitize("unknown" if src_user is None else src_user)
+    userservice_name = _sanitize("unknown" if userservice_name is None else userservice_name)
+    servicepool_name = _sanitize("unknown" if servicepool_name is None else servicepool_name)
+    type_ = _sanitize(type_)
+    service_unique_id = _sanitize(service_unique_id)
+    service_ip = _sanitize(service_ip)
+    username = _sanitize(username)
 
     use_logger.info(
         "|".join(  # ruff: ignore[FLY002]
