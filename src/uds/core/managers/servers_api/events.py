@@ -92,6 +92,17 @@ def process_login(server: "models.Server", data: dict[str, typing.Any]) -> typin
     if "ticket" in data:
         # Do not invalidate tickets on debug mode, the will last for 1000 hours (41 days and 16 hours)
         ticket = models.TicketStore.get(data["ticket"], invalidate=not getattr(settings, "DEBUG", False))
+        # Only tickets created FOR the server-login flow carry the creation
+        # marker (uds_server_login, set where they are created): any other
+        # ticket kind (SSO credentials, transport tickets, ...) must not be
+        # redeemable through a server event, even with a valid server token.
+        if ticket.get("uds_server_login") is not True:
+            logger.error(
+                "Ticket %s presented from server %s is not a server-login ticket (refused)",
+                data["ticket"],
+                server.hostname,
+            )
+            return rest_result("error", error="Ticket is not a login ticket")
         # If ticket is included, user_service can be inside ticket or in data.
         # When both are present they must agree: a ticket belongs to exactly
         # one user service, so presenting one to operate on a different one

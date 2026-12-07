@@ -121,7 +121,11 @@ class ServerEventsLoginLogoutTest(rest.test.RESTTestCase):
 
     def test_login_with_ticket(self) -> None:
         ticket_uuid = models.TicketStore.create(
-            {"userservice_uuid": self.user_service_managed.uuid, "some_value": "value"}
+            {
+                "userservice_uuid": self.user_service_managed.uuid,
+                "uds_server_login": True,
+                "some_value": "value",
+            }
         )
         response = self.client.rest_post(
             "/servers/event",
@@ -136,6 +140,29 @@ class ServerEventsLoginLogoutTest(rest.test.RESTTestCase):
         data = response.json()["result"]
         self.assertEqual(data["ticket"]["some_value"], "value")
 
+    def test_login_with_unmarked_ticket_is_refused(self) -> None:
+        """
+        Only tickets created for the server-login flow carry the
+        uds_server_login marker; any other ticket kind (SSO credentials,
+        transport tickets, ...) is refused here even with a valid uuid.
+        """
+        ticket_uuid = models.TicketStore.create(
+            {"userservice_uuid": self.user_service_managed.uuid, "some_value": "value"}
+        )
+        response = self.client.rest_post(
+            "/servers/event",
+            data={
+                "token": servers_fixtures.raw_token(self.server),
+                "type": "login",
+                "username": "local_user_name",
+                "userservice_uuid": self.user_service_managed.uuid,
+                "ticket": ticket_uuid,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"], "error")
+        self.assertIn("not a login ticket", response.json()["error"])
+
     def test_login_with_foreign_ticket_is_refused(self) -> None:
         """A ticket belongs to exactly one user service: presenting one to
         operate on a different service is refused (transitional hardening of
@@ -144,7 +171,11 @@ class ServerEventsLoginLogoutTest(rest.test.RESTTestCase):
         service being logged in."""
         other_service = self.userservice_unmanaged
         ticket_uuid = models.TicketStore.create(
-            {"userservice_uuid": self.user_service_managed.uuid, "some_value": "value"}
+            {
+                "userservice_uuid": self.user_service_managed.uuid,
+                "uds_server_login": True,
+                "some_value": "value",
+            }
         )
         response = self.client.rest_post(
             "/servers/event",
