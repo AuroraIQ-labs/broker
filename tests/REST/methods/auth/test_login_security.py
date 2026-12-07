@@ -179,3 +179,33 @@ class SuperuserLoginSecurityTest(rest.test.RESTTestCase):
         self.assertNotIn(secret, output)
         # Non-sensitive parameters are still logged
         self.assertIn("auth_id", output)
+
+
+class RestUserLockTest(rest.test.RESTTestCase):
+    """REST login enforces the per-user temporary lock (finding 9)."""
+
+    def _rest_login(self, username: str, password: str) -> dict[str, typing.Any]:
+        import json as _json
+
+        response = self.client.rest_post(
+            "auth/login",
+            data=_json.dumps({"auth_id": self.auth.uuid, "username": username, "password": password}).encode(
+                "utf-8"
+            ),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def test_user_login_is_blocked_after_too_many_fails(self) -> None:
+        from uds.core.util.config import GlobalConfig
+
+        max_tries = GlobalConfig.MAX_LOGIN_TRIES.as_int()
+        victim = self.staffs[0]
+        # Exhaust the user budget with wrong passwords (InternalDB user: name == password)
+        for _ in range(max_tries):
+            result = self._rest_login(victim.name, "definitely-wrong-password")
+            self.assertEqual(result["result"], "error", result)
+        # Next attempt, even with the CORRECT password, must be refused
+        result = self._rest_login(victim.name, victim.name)
+        self.assertEqual(result["result"], "error", result)
+        self.assertIn("blocked", result.get("error", ""), result)

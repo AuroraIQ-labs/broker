@@ -243,6 +243,25 @@ class Login(Handler):
             # No matter in fact the password, just not empty (so it can be encrypted, but will be invalid anyway)
             password = password or CryptoManager.manager().random_string(32)
 
+            # Per-user temporary lock, same control as the web login path
+            # (web/util/authentication.check_login): shared cache keys
+            # ("auth" cache, "<authenticator.id><username>"), so failures on
+            # either path count toward the same block.
+            user_tries_cache = Cache("auth")
+            user_tries_key = str(auth.id) + username
+            user_tries = user_tries_cache.get(user_tries_key) or 0
+            if (
+                auth.get_instance().block_user_on_failures is True
+                and user_tries >= GlobalConfig.MAX_LOGIN_TRIES.as_int()
+            ):
+                logger.info(
+                    "REST login for user %s@%s is blocked for %s seconds (too many fails)",
+                    username,
+                    auth.name,
+                    GlobalConfig.LOGIN_BLOCK.as_int(),
+                )
+                return Login.result(error="Too many authentication errors. User temporarily blocked")
+
             logger.debug("Auth obj: %s", auth)
             auth_result = authenticate(username, password, auth, self._request)
             if auth_result.user is None:  # invalid credentials
@@ -250,6 +269,9 @@ class Login(Handler):
                 time.sleep(3)  # Wait 3 seconds if credentials fails for "protection"
                 # And store in cache for blocking for a while if fails
                 fail_cache.put(self._request.ip, fails + 1, GlobalConfig.LOGIN_BLOCK.as_int())
+                # And count toward the per-user block (shared with web path)
+                if auth.get_instance().block_user_on_failures is True:
+                    user_tries_cache.put(user_tries_key, user_tries + 1, GlobalConfig.LOGIN_BLOCK.as_int())
 
                 return Login.result(error=auth_result.errstr or "Invalid credentials")
 
