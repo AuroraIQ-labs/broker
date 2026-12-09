@@ -77,7 +77,7 @@ class Notifiers(ModelHandler[NotifierItem]):
     FIELDS_TO_SAVE: typing.ClassVar[list[str]] = [
         "name",
         "comments",
-        "level",
+        "level:_",  # Not sent by event-only notifiers, the model default applies
         "tags",
         "enabled",
     ]
