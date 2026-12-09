@@ -20,7 +20,7 @@ cairosvg
 bitarray
 numpy
 html5lib
-cryptography~=51.0.0
+cryptography~=51.0.1
 # Post quantum algorithms
 # Note: Not available on 1/2026 on python 3.14
 # Will give some time or switch implementation, even
