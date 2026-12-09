@@ -104,6 +104,17 @@ class FlowsOwnAccessTest(rest.test.RESTTestCase):
         other = FlowStore().create_flow(owner=self.admins[1], name="secret")
         self.assertEqual(self.client.rest_get(f"flows/own/{other.uuid}").status_code, 404)
 
+    def test_position_ranks_own_flows_and_hides_other_users(self) -> None:
+        self.login(user=self.staffs[0])
+        self.client.rest_post("flows/own", data={"name": "first"})
+        self.client.rest_post("flows/own", data={"name": "second"})
+        other = FlowStore().create_flow(owner=self.admins[1], name="other user flow")
+        listed = [item["id"] for item in self.client.rest_get("flows/own").json()]
+        self.assertEqual(len(listed), 2)
+        for expected, flow_id in enumerate(listed):
+            self.assertEqual(self.client.rest_get(f"flows/own/position/{flow_id}").json(), expected)
+        self.assertEqual(self.client.rest_get(f"flows/own/position/{other.uuid}").json(), -1)
+
     def test_list_shows_full_own_history(self) -> None:
         self.login(user=self.staffs[0])
         cancelled_id = self.client.rest_post("flows/own", data={"name": "to cancel"}).json()["id"]

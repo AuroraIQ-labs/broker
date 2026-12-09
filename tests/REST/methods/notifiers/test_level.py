@@ -61,6 +61,29 @@ class NotifiersLevelTest(rest.test.RESTTestCase):
     def test_event_only_notifier_has_no_level_field(self) -> None:
         self.assertNotIn("level", self._gui_field_names(WEBHOOK_EVENT_TYPE))
 
+    def test_event_only_notifier_is_created_without_level(self) -> None:
+        payload = {
+            "name": "webhook-without-level",
+            "comments": "",
+            "data_type": WEBHOOK_EVENT_TYPE,
+            "tags": [],
+            "enabled": True,
+            "url": "https://example.com/hook",
+            "verb": "POST",
+            "data_template": "",
+            "content_type": "application/json",
+            "headers": "",
+            "verify_ssl": True,
+            "timeout": 10,
+            "max_retention": 24,
+            "backoff_cap": 300,
+            "hmac_secret": "",
+            "hmac_mode": "content",
+        }
+        response = self.client.rest_put("messaging/notifiers", data=payload)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(models.Notifier.objects.filter(name="webhook-without-level").exists())
+
     def test_log_notifiers_keep_the_level_field_before_enabled(self) -> None:
         for for_type in (WEBHOOK_LOG_TYPE, EMAIL_TYPE):
             with self.subTest(for_type=for_type):

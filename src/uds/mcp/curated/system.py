@@ -4,7 +4,7 @@ diagnostics dashboard and the global configuration."""
 import typing
 
 from uds.REST.methods.config import Config as ConfigHandler
-from uds.REST.methods.dashboard import Dashboard
+from uds.REST.methods.dashboard import SECTIONS, Dashboard
 from uds.REST.methods.system import System
 from uds.core.types.requests import ExtendedHttpRequestWithUser
 
@@ -15,21 +15,6 @@ from .helpers import GET, JsonObject, schema, string_property, uuid_property
 __all__ = ["curated_tools"]
 
 _COUNTERS: typing.Final[tuple[str, ...]] = ("assigned", "inuse", "cached", "complete")
-
-#: Widgets of the dashboard payload, as the REST builder names them. The
-#: agent can ask for a single one to keep the answer small.
-_DASHBOARD_WIDGETS: typing.Final[tuple[str, ...]] = (
-    "kpis",
-    "peak_concurrency",
-    "pool_saturation",
-    "cache_efficiency",
-    "tunnel_usage",
-    "client_platforms",
-    "top_users",
-    "session_duration",
-    "userservice_errors",
-    "failed_logins",
-)
 
 
 def _platform_stats_tool() -> ToolDefinition:
@@ -145,8 +130,8 @@ def _dashboard_tool() -> ToolDefinition:
 
     async def executor(arguments: JsonObject, request: ExtendedHttpRequestWithUser | None = None) -> typing.Any:
         widget = str(arguments.get("widget", "")).strip().lower() or None
-        if widget is not None and widget not in _DASHBOARD_WIDGETS:
-            raise ValueError(f"widget must be one of {', '.join(_DASHBOARD_WIDGETS)}")
+        if widget is not None and widget not in SECTIONS:
+            raise ValueError(f"widget must be one of {', '.join(SECTIONS)}")
         params: JsonObject = {}
         if arguments.get("days") is not None:
             params["days"] = str(int(arguments["days"]))
@@ -167,7 +152,7 @@ def _dashboard_tool() -> ToolDefinition:
             "kpis, peak concurrency, pool saturation, cache efficiency, tunnel usage, "
             "client platforms, top users, session duration, userservice errors and failed "
             "logins. Pass a single ``widget`` (one of "
-            f"{', '.join(_DASHBOARD_WIDGETS)}) to get only that slice; omit it for the "
+            f"{', '.join(SECTIONS)}) to get only that slice; omit it for the "
             "full payload. Use it to triage platform health before drilling into a "
             "specific pool or user. Administrators only."
         ),

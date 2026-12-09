@@ -333,14 +333,14 @@ class Command(BaseCommand):
         genesis_provider = provider if using_real_tsa else None
         ok, msg = ImmutableLogger.verify(genesis_provider=genesis_provider)
         if not ok:
-            self.stdout.write(self.style.ERROR(f"Immutable log chain verification FAILED: {msg}"))
-            self.stdout.write(
+            self.stderr.write(self.style.ERROR(f"Immutable log chain verification FAILED: {msg}"))
+            self.stderr.write(
                 self.style.ERROR("Export aborted: refusing to unpickle entries from an unverifiable chain.")
             )
             return
 
         if not using_real_tsa:
-            self.stdout.write(
+            self.stderr.write(
                 self.style.WARNING(
                     "No TSA provider configured: anchor tokens are NOT externally verified "
                     "(dummy provider). Export is derived from chain-consistent data only; "

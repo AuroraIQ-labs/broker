@@ -27,10 +27,13 @@
 
 """
 Author: Adolfo Gómez, dkmaster at dkmon dot com
+Author: Janier Rodríguez, jrodriguez at virtualcable dot es
 """
 
 import logging
 import typing
+
+from django.db.models import Q
 
 # from django.utils.translation import gettext as _
 from uds import models
@@ -39,7 +42,7 @@ from uds.core.util import objtype
 
 # Not imported at runtime, just for type checking
 if typing.TYPE_CHECKING:
-    from django.db.models import Model
+    from django.db.models import Model, QuerySet
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -127,3 +130,22 @@ def revoke_permission_by_id(permUUID: str) -> None:
     except Exception:
         # no pemission found, log it
         logger.warning("Permission %s not found", permUUID)
+
+
+def filter_readable(user: "models.User", qs: "QuerySet[typing.Any]") -> "QuerySet[typing.Any]":
+    """Narrows ``qs`` to the objects ``user`` can read, using the same rules as ``has_access``."""
+    if user.is_admin:
+        return qs
+
+    object_type = next((ot for ot in objtype.ObjectType if ot.model is qs.model), None)
+    if object_type is None:
+        return qs.none()
+
+    grants = models.Permissions.objects.filter(
+        Q(user=user) | Q(group__in=user.groups.all()),
+        object_type=object_type.type,
+        permission__gte=PermissionType.READ.value,
+    )
+    if grants.filter(object_id=None).exists():
+        return qs
+    return qs.filter(pk__in=grants.values("object_id"))

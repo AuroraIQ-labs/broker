@@ -526,16 +526,31 @@ class FlowsOwn(ModelHandler[FlowItem]):
         """Decided-flow horizon applied to this requester's own surface."""
         return FlowStore.own_history_days(is_admin=self._user.is_admin)
 
+    def _visible_own_flows(self) -> list[ActionFlow]:
+        """The requester's flows as the owner surface lists them, in list order."""
+        days = self._history_days()
+        return [
+            flow
+            for flow in FlowStore().list_flows(owner_uuid=self._user.uuid)
+            if FlowStore.visible_in_own_history(flow, days=days)
+        ]
+
     @typing.override
     def get_items(
         self, *, sumarize: bool = False, query: models.QuerySet[typing.Any] | None = None
     ) -> collections.abc.Generator[FlowItem, None, None]:
         """Own flows: full history for admins, horizon-bound for staff."""
-        days = self._history_days()
-        for flow in FlowStore().list_flows(owner_uuid=self._user.uuid):
-            if not FlowStore.visible_in_own_history(flow, days=days):
-                continue
+        for flow in self._visible_own_flows():
             yield self.get_item(flow)
+
+    @typing.override
+    def get_item_position(self, item_uuid: str, query: models.QuerySet[typing.Any] | None = None) -> int:
+        """Position in the owner's list; -1 when the flow is not on it, other users' flows included."""
+        target = item_uuid.lower()
+        for position, flow in enumerate(self._visible_own_flows()):
+            if flow.uuid.lower() == target:
+                return position
+        return -1
 
     @typing.override
     def get_item(self, item: models.Model) -> FlowItem:

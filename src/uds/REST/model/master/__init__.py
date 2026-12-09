@@ -303,7 +303,7 @@ class ModelHandler(BaseModelHandler[T_Item], abc.ABC):
         return qs
 
     def get_item_position(self, item_uuid: str, query: QuerySet[T] | None = None) -> int:
-        qs = self.filter_model_queryset(query)
+        qs = permissions.filter_readable(self._user, self.filter_model_queryset(query))
 
         # Ensure some order to have stable positions on reusing query
         # At least on postgres, second query
@@ -329,7 +329,7 @@ class ModelHandler(BaseModelHandler[T_Item], abc.ABC):
         """
 
         # Basic model filter +  Custom filtering from params (odata, etc)
-        qs = self.odata_filter(self.filter_model_queryset(query))
+        qs = self.odata_filter(permissions.filter_readable(self._user, self.filter_model_queryset(query)))
 
         for item in qs:
             try:
