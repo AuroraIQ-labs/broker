@@ -1,6 +1,6 @@
 # Broker (and common)
 # Latest versions should work fine with master branch
-Django>=6.1,<6.2
+Django>=6.1.4,<6.2
 mcp>=2.3.0,<3
 # Imported directly by tests/mcp (it is the MCP SDK v2 HTTP stack).
 # Declared explicitly instead of relying on mcp pulling it transitively.
