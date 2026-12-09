@@ -74,6 +74,14 @@ def restrain_server(func: collections.abc.Callable[..., bool]) -> collections.ab
     return inner
 
 
+def _remove_certificate_file(verify: str | bool) -> None:
+    if isinstance(verify, str):
+        try:
+            os.unlink(verify)
+        except Exception:
+            logger.error("Error removing temp file %s", verify)
+
+
 class ServerApiRequester:
     server: "models.Server"
     cache: "cache.Cache"
@@ -108,10 +116,10 @@ class ServerApiRequester:
                 raise Exception(
                     f"Server {self.server.hostname} has no registered certificate; refusing unverified connection"
                 )
-                # Generate temp file, and delete it after
-                with tempfile.NamedTemporaryFile("w", delete=False) as f:
-                    f.write(self.server.certificate)  # Save cert
-                    verify = f.name
+            # Generate temp file, and delete it after
+            with tempfile.NamedTemporaryFile("w", delete=False) as f:
+                verify = f.name
+                f.write(self.server.certificate)  # Save cert
             session = security.secure_requests_session(verify=verify)
             # Setup headers
             session.headers.update(
@@ -126,17 +134,14 @@ class ServerApiRequester:
             # And timeout
         except Exception as e:
             logger.error("Error setting up request for server %s: %s", self.server.hostname, e)
+            _remove_certificate_file(verify)
             raise
 
         try:
             yield session
         finally:
             session.close()
-            if isinstance(verify, str):
-                try:
-                    os.unlink(verify)
-                except Exception:
-                    logger.error("Error removing temp file %s", verify)
+            _remove_certificate_file(verify)
 
     def get_comms_endpoint(self, method: str, min_version: str | None) -> str | None:
         """
