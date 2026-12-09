@@ -28,17 +28,22 @@
 """
 Reports dashboard.
 
-Aggregates the data produced by the statistics reports into a single JSON
-payload so the admin GUI can render it as interactive charts/tables, instead
-of having to download a PDF/CSV report for each metric.
+Aggregates the data produced by the statistics reports into JSON payloads so the
+admin GUI can render it as interactive charts/tables, instead of having to
+download a PDF/CSV report for each metric.
 
 The heavy query logic is *not* duplicated here: each report class already
 exposes an optimized ``get_data()`` method, so this handler simply instantiates
 the report, fills its GUI fields with the dashboard date range and reuses that
-method. The assembled payload is cached for a few minutes, as the underlying
-queries are expensive.
+method.
+
+Every section of the payload (the KPI counters and each chart) is cached on its
+own, so a section that is already built is served from the cache, and the GUI
+can ask for the sections one by one and paint each of them as soon as it arrives.
+All the sections of one answer cover the same window of days.
 
 Author: Virtual Cable S.L.
+Author: Andres Schumann, aschumann at virtualcable dot es
 """
 
 import collections.abc
@@ -74,13 +79,27 @@ logger = logging.getLogger(__name__)
 
 cache = Cache("DashboardData")
 
-CACHE_TIME: typing.Final[int] = 60 * 10  # 10 minutes
+CACHE_TIME: typing.Final[int] = 60 * 10  # 10 minutes, per section
 DEFAULT_DAYS: typing.Final[int] = 30
 MIN_DAYS: typing.Final[int] = 1
 MAX_DAYS: typing.Final[int] = 365
 # How many rows each table-like widget exposes to the dashboard. Kept bounded
 # so the JSON payload stays small; the charts add zoom/scroll to navigate them.
 TOP_ROWS: typing.Final[int] = 25
+# Sections of the payload, in the order the GUI shows them. ``kpis`` holds the
+# header counters; the rest are the widgets built from the report classes.
+SECTIONS: typing.Final[tuple[str, ...]] = (
+    "kpis",
+    "peak_concurrency",
+    "pool_saturation",
+    "cache_efficiency",
+    "tunnel_usage",
+    "client_platforms",
+    "top_users",
+    "session_duration",
+    "userservice_errors",
+    "failed_logins",
+)
 
 
 def _report_data(
@@ -117,9 +136,11 @@ class Dashboard(Handler):
 
     GET /dashboard            -> full dashboard payload (alias of /dashboard/data)
     GET /dashboard/data       -> full dashboard payload
+    GET /dashboard/<section>  -> one section of the payload (see SECTIONS)
 
     Optional query parameter ``days`` (1..365, default 30) sets the look-back
-    window used by every time-bound widget.
+    window used by every time-bound widget. ``flush=1`` rebuilds the requested
+    sections instead of serving them from the cache.
     """
 
     ROLE = consts.Role.ADMIN
@@ -142,24 +163,24 @@ class Dashboard(Handler):
             "tunnels": models.Server.objects.filter(type=types.servers.ServerType.TUNNEL).count(),
         }
 
-    def _widget(self, name: str, builder: collections.abc.Callable[[], typing.Any]) -> typing.Any:
+    def _widget(self, name: str, builder: collections.abc.Callable[[], typing.Any]) -> tuple[typing.Any, bool]:
         """
         Run a single widget builder, isolating failures: a broken widget must
-        not take the whole dashboard down with it.
+        not take the whole dashboard down with it. The flag tells whether the
+        widget was built, so a failure is never kept in the cache.
         """
         try:
-            return builder()
+            return builder(), True
         except Exception as e:
             logger.exception('Error building dashboard widget "%s"', name)
-            return {"error": str(e)}
+            return {"error": str(e)}, False
 
-    def _build(self, days: int) -> dict[str, typing.Any]:
-        until = sql_now()
-        since = until - datetime.timedelta(days=days)
-        start_date = since.date()
-        # end_date is exclusive-ish on the report side; use "tomorrow" so the
-        # current day is fully included.
-        end_date = until.date() + datetime.timedelta(days=1)
+    def _builders(
+        self,
+        start_date: datetime.date,
+        end_date: datetime.date,
+    ) -> dict[str, collections.abc.Callable[[], typing.Any]]:
+        """Builder of every report-backed section, bound to one date range."""
 
         def peak_concurrency() -> typing.Any:
             return _report_data(PeakConcurrencyReport, start_date, end_date)[:TOP_ROWS]
@@ -213,25 +234,64 @@ class Dashboard(Handler):
             return summary[:TOP_ROWS]
 
         return {
+            "peak_concurrency": peak_concurrency,
+            "pool_saturation": pool_saturation,
+            "cache_efficiency": cache_efficiency,
+            "tunnel_usage": tunnel_usage,
+            "client_platforms": client_platforms,
+            "top_users": top_users,
+            "session_duration": session_duration,
+            "userservice_errors": userservice_errors,
+            "failed_logins": failed_logins,
+        }
+
+    def _build_section(
+        self,
+        name: str,
+        start_date: datetime.date,
+        end_date: datetime.date,
+    ) -> tuple[dict[str, typing.Any], bool]:
+        """Build one section for the given window. The flag tells whether it built cleanly."""
+        if name == "kpis":
+            return {"generated": sql_now(), "data": self._kpis()}, True
+        data, built = self._widget(name, self._builders(start_date, end_date)[name])
+        # When this section was built. Stays frozen in the cached copy, so the
+        # GUI "Updated" label reflects the real data age, not the fetch time.
+        return {"generated": sql_now(), "data": data}, built
+
+    def _section(self, name: str, days: int, flush: bool, until: datetime.datetime) -> dict[str, typing.Any]:
+        since = until - datetime.timedelta(days=days)
+        # The reports work on whole days, so a window is identified by its first
+        # and last day: sections built for the same window share a cache key and
+        # a data range, and a new day starts new entries.
+        start_date = since.date()
+        end_date = until.date() + datetime.timedelta(days=1)
+        cache_key = f"dashboard-{days}-{start_date.isoformat()}-{end_date.isoformat()}-{name}"
+        built: dict[str, typing.Any] | None = None if flush else cache.get(cache_key)
+        if built is None:
+            built, ok = self._build_section(name, start_date, end_date)
+            if ok:
+                cache.put(cache_key, built, CACHE_TIME)
+        return {
             "days": days,
             "since": since,
             "until": until,
-            # When this payload was built. Stays frozen in the cached copy, so
-            # the GUI "Updated" label reflects the real data age, not the fetch time.
-            "generated": until,
-            "kpis": self._kpis(),
-            "peak_concurrency": self._widget("peak_concurrency", peak_concurrency),
-            "pool_saturation": self._widget("pool_saturation", pool_saturation),
-            "cache_efficiency": self._widget("cache_efficiency", cache_efficiency),
-            "tunnel_usage": self._widget("tunnel_usage", tunnel_usage),
-            "client_platforms": self._widget("client_platforms", client_platforms),
-            "top_users": self._widget("top_users", top_users),
-            "session_duration": self._widget("session_duration", session_duration),
-            "userservice_errors": self._widget("userservice_errors", userservice_errors),
-            "failed_logins": self._widget("failed_logins", failed_logins),
+            "generated": built["generated"],
+            "data": built["data"],
         }
 
-    def _data(self) -> dict[str, typing.Any]:
+    def _full(self, days: int, flush: bool, until: datetime.datetime) -> dict[str, typing.Any]:
+        sections = {name: self._section(name, days, flush, until) for name in SECTIONS}
+        return {
+            "days": days,
+            "since": until - datetime.timedelta(days=days),
+            "until": until,
+            # The oldest section tells how old the payload really is.
+            "generated": min(section["generated"] for section in sections.values()),
+            **{name: section["data"] for name, section in sections.items()},
+        }
+
+    def _requested_days(self) -> int:
         # Clamp the requested window to a sane range. The parameters come
         # from ``self.params`` (the dispatcher's canonical channel): for a
         # plain GET it holds the query string, and the MCP proxy fills it
@@ -240,24 +300,22 @@ class Dashboard(Handler):
             days = int(typing.cast(str, self.params.get("days", DEFAULT_DAYS)))
         except (TypeError, ValueError):
             days = DEFAULT_DAYS
-        days = max(MIN_DAYS, min(MAX_DAYS, days))
+        return max(MIN_DAYS, min(MAX_DAYS, days))
 
-        cache_key = f"dashboard-{days}"
-        # The GUI refresh button sends flush=1 to bypass the cached payload and
-        # force a rebuild from fresh queries; otherwise the range/timestamps and
-        # counters stay frozen for up to CACHE_TIME.
-        flush = str(self.params.get("flush", "")).lower() in ("1", "true", "yes")
-        if not flush:
-            cached: dict[str, typing.Any] | None = cache.get(cache_key)
-            if cached is not None:
-                return cached
-
-        data = self._build(days)
-        cache.put(cache_key, data, CACHE_TIME)
-        return data
+    def _requested_flush(self) -> bool:
+        # The GUI refresh button sends flush=1 to bypass the cached sections and
+        # force a rebuild from fresh queries; otherwise the data and the time it
+        # was built stay frozen for up to CACHE_TIME. The window is recomputed per request.
+        return str(self.params.get("flush", "")).lower() in ("1", "true", "yes")
 
     def get(self) -> typing.Any:
         logger.debug("Dashboard GET args: %s", self._args)
+        days = self._requested_days()
+        flush = self._requested_flush()
+        # One reference instant per answer: every section it carries covers the same window.
+        until = sql_now()
         if len(self._args) == 0 or (len(self._args) == 1 and self._args[0] == "data"):
-            return self._data()
+            return self._full(days, flush, until)
+        if len(self._args) == 1 and self._args[0] in SECTIONS:
+            return self._section(self._args[0], days, flush, until)
         raise exceptions.rest.RequestError("invalid request")
