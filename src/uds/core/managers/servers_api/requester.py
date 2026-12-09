@@ -118,8 +118,8 @@ class ServerApiRequester:
                 )
             # Generate temp file, and delete it after
             with tempfile.NamedTemporaryFile("w", delete=False) as f:
-                f.write(self.server.certificate)  # Save cert
                 verify = f.name
+                f.write(self.server.certificate)  # Save cert
             session = security.secure_requests_session(verify=verify)
             # Setup headers
             session.headers.update(

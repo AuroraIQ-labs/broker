@@ -5,6 +5,7 @@
 """ServerApiRequester must fail closed without a registered certificate."""
 
 import os
+import tempfile
 import typing
 from unittest import mock
 
@@ -67,3 +68,26 @@ class RequesterFailClosedTest(UDSTestCase):
         ):
             pass
         self.assertFalse(os.path.exists(secure_session.call_args.kwargs["verify"]))
+
+    def test_setup_session_removes_certificate_file_when_write_fails(self) -> None:
+        from uds.core.util import security
+
+        _private_key, cert_pem, _password = security.create_self_signed_cert("10.0.0.9", with_password=True)
+        server = self._server(cert_pem)
+        created_paths: list[str] = []
+        real_named_temporary_file = tempfile.NamedTemporaryFile
+
+        def failing_write_file(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+            temp_file = real_named_temporary_file(*args, **kwargs)
+            created_paths.append(temp_file.name)
+            temp_file.write = mock.Mock(side_effect=OSError("disk full"))
+            return temp_file
+
+        with (
+            mock.patch.object(requester.tempfile, "NamedTemporaryFile", side_effect=failing_write_file),
+            self.assertRaises(OSError),
+            requester.ServerApiRequester(server).setup_session(),
+        ):
+            pass
+        self.assertEqual(len(created_paths), 1)
+        self.assertFalse(os.path.exists(created_paths[0]))
