@@ -116,3 +116,31 @@ class TOTPValidateTest(UDSTestCase):
         ):
             # An invalid code must be accepted: the network, not the code, is what allows the login
             mfa.validate(self._request(), "user1", "user1", "ident", "not-a-code")
+
+
+def _translated(text: str) -> str:
+    return f"<es>{text}</es>"
+
+
+@mock.patch("uds.mfas.TOTP.mfa.gettext", side_effect=_translated)
+class TOTPHtmlTest(UDSTestCase):
+    """The texts html() renders are translated to the user's language when shown, not left as marked ids."""
+
+    def _mfa(self) -> TOTP_MFA:
+        return TOTP_MFA(self.create_environment(), None)
+
+    def test_enrollment_text_is_translated(self, _gettext: mock.Mock) -> None:
+        html = self._mfa().html(mock.Mock(), "user-id", "user")
+        self.assertIn(
+            _translated(
+                "Please, use your Authenticator to add your account. (i.e. Google Authenticator, Authy, ...)"
+            ),
+            html,
+        )
+
+    def test_code_prompt_is_translated(self, _gettext: mock.Mock) -> None:
+        mfa = self._mfa()
+        mfa._save_user_data("user-id", (pyotp.random_base32(), True))  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(
+            mfa.html(mock.Mock(), "user-id", "user"), _translated("Enter your authentication code")
+        )
