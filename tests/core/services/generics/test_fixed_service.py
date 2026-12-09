@@ -1,4 +1,3 @@
-
 #
 # Copyright (c) 2024 Virtual Cable S.L.
 # All rights reserved.
@@ -161,7 +160,9 @@ EXPECTED_REMOVAL_ITERATIONS_INFO: typing.Final[list[FixedServiceIterationInfo]] 
 class FixedServiceTest(UDSTestCase):
     def create_elements(
         self,
-    ) -> tuple["fixtures.FixedTestingProvider", "fixtures.FixedTestingService", "fixtures.FixedTestingUserService"]:
+    ) -> tuple[
+        "fixtures.FixedTestingProvider", "fixtures.FixedTestingService", "fixtures.FixedTestingUserService"
+    ]:
         provider = fixtures.create_fixed_provider()
         service = fixtures.create_fixed_service(provider=provider)
         user_service = fixtures.create_fixed_user_service(service=service)
@@ -220,7 +221,9 @@ class FixedServiceTest(UDSTestCase):
     ) -> None:
         if userservice.deploy_for_user(models.User()) != types.states.TaskState.FINISHED:
             state = types.states.TaskState.RUNNING
-            for _counter in limited_iterator(lambda: state == types.states.TaskState.RUNNING, limit=max_iterations):
+            for _counter in limited_iterator(
+                lambda: state == types.states.TaskState.RUNNING, limit=max_iterations
+            ):
                 userservice.unmarshal(userservice.marshal())  # As done by worker, to simulate the step-by-step
                 state = userservice.check_state()
 
@@ -280,10 +283,13 @@ class FixedServiceTest(UDSTestCase):
 
             # Now, ensure that we will raise an exception, overriding is_ready of service
             service.is_ready = mock.MagicMock(side_effect=Exception("Error"))
-            if maintain_on_error is False:
-                self.assertEqual(userservice.set_ready(), types.states.TaskState.ERROR)
-            else:
-                self.assertEqual(userservice.set_ready(), types.states.TaskState.FINISHED)
+            # Maintained on error only anchors machines assigned to an user
+            with mock.patch.object(userservice, "is_assigned_to_user", return_value=True):
+                if maintain_on_error is False:
+                    self.assertEqual(userservice.set_ready(), types.states.TaskState.ERROR)
+                else:
+                    self.assertEqual(userservice.set_ready(), types.states.TaskState.FINISHED)
+                    service.mock.remove_and_free_machine.assert_not_called()
 
     def test_userservice_maintain_on_error_no_created(self) -> None:
         _prov, service, userservice = self.create_elements()
@@ -307,10 +313,68 @@ class FixedServiceTest(UDSTestCase):
 
         # Force failure
         # patch userservice op_start_checker to raise an exception, but with a vmid
-        with mock.patch.object(userservice, "op_start_checker", side_effect=Exception("Error")):
+        # Assigned to an user and maintained on error: finished, machine kept anchored to the user
+        with (
+            mock.patch.object(userservice, "op_start_checker", side_effect=Exception("Error")),
+            mock.patch.object(userservice, "is_assigned_to_user", return_value=True),
+        ):
             userservice._queue = [types.services.Operation.START]
             userservice._vmid = "vmid"
             self.assertEqual(userservice.check_state(), types.states.TaskState.FINISHED)
+            self.assertEqual(userservice._queue, [types.services.Operation.FINISH])
+            self.assertEqual(userservice._vmid, "vmid")
+            service.mock.remove_and_free_machine.assert_not_called()
+            service.mock.snapshot_recovery.assert_not_called()
+            # A later check must not "unanchor" the machine: still finished
+            self.assertEqual(userservice.check_state(), types.states.TaskState.FINISHED)
+
+    def test_userservice_maintain_on_error_not_assigned_is_error(self) -> None:
+        # Not assigned to an user (i.e. cache or no db object): machine is freed and ERROR returned
+        _prov, service, userservice = self.create_elements()
+        service.maintain_on_error.value = True
+
+        with mock.patch.object(userservice, "op_start_checker", side_effect=Exception("Error")):
+            userservice._queue = [types.services.Operation.START]
+            userservice._vmid = "vmid"
+            # Fixture db_obj() returns None, so is_assigned_to_user() is False
+            self.assertEqual(userservice.check_state(), types.states.TaskState.ERROR)
+            self.assertEqual(userservice._queue, [types.services.Operation.ERROR])
+            self.assertEqual(userservice.error_reason(), "Error")
+            service.mock.remove_and_free_machine.assert_called_once_with("vmid")
+            service.mock.snapshot_recovery.assert_called_once()
+            self.assertEqual(userservice._vmid, "")
+
+    def test_userservice_maintain_on_error_while_destroying_is_anchored(self) -> None:
+        # Even during an intentional removal, if the machine is maintained on error and
+        # assigned to an user, the error is only logged and the machine stays anchored
+        _prov, service, userservice = self.create_elements()
+        service.maintain_on_error.value = True
+
+        userservice._vmid = "vmid"
+        with (
+            mock.patch.object(userservice, "is_assigned_to_user", return_value=True),
+            mock.patch.object(service, "remove_and_free", side_effect=Exception("Error")),
+        ):
+            # destroy() executes DELETE, that will raise: error is logged, machine kept
+            self.assertEqual(userservice.destroy(), types.states.TaskState.FINISHED)
+            self.assertEqual(userservice._queue, [types.services.Operation.FINISH])
+            self.assertEqual(userservice._vmid, "vmid")
+
+    def test_userservice_maintain_on_error_no_vmid_is_error(self) -> None:
+        # Even if assigned and maintained on error, without a machine there is nothing to keep
+        _prov, service, userservice = self.create_elements()
+        service.maintain_on_error.value = True
+
+        with (
+            mock.patch.object(userservice, "op_start_checker", side_effect=Exception("Error")),
+            mock.patch.object(userservice, "is_assigned_to_user", return_value=True) as assigned,
+        ):
+            userservice._queue = [types.services.Operation.START]
+            userservice._vmid = ""
+            self.assertEqual(userservice.check_state(), types.states.TaskState.ERROR)
+            self.assertEqual(userservice.error_reason(), "Error")
+            assigned.assert_not_called()  # No machine, no need to check assignment
+        service.mock.remove_and_free_machine.assert_not_called()
 
     def test_userservice_max_retries_executor(self) -> None:
         _prov, _service, userservice = self.create_elements()

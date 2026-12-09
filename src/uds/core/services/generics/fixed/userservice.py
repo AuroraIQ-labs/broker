@@ -155,24 +155,30 @@ class FixedUserService(services.UserService, autoserializable.AutoSerializable, 
         Internal method to set object as error state
 
         Returns:
-            State.ERROR, so we can do "return self._error(reason)"
+            State.ERROR, so we can do "return self.error(reason)".
+
+            Exception: if "maintain on error" is enabled, the machine exists (_vmid) and it is
+            assigned to an user, the error is only logged and State.FINISHED is returned, so
+            the machine stays anchored to the user and "usable". Platform errors (i.e. a
+            hypervisor connection lost) must not take away an irreplaceable user machine:
+            the problem is expected to be solved outside UDS. This is an administrator decision.
         """
         reason = str(reason)
         logger.debug("Setting error state, reason: %s (%s)", reason, self._queue, stack_info=True, stacklevel=3)
         self.do_log(types.log.LogLevel.ERROR, reason)
 
         if self._vmid:
-            if self.service().should_maintain_on_error() is False:
-                try:
-                    self.service().remove_and_free(self._vmid)
-                    self.service().snapshot_recovery(userservice_instance=self)
-                    self._vmid = ""
-                except Exception:
-                    logger.exception("Exception removing machine")
-            else:
-                logger.debug("Keep on error is enabled, not removing machine")
+            if self.service().should_maintain_on_error() and self.is_assigned_to_user():
+                logger.debug("Keep on error is enabled and machine is assigned to an user, keeping it")
                 self._queue = [types.services.Operation.FINISH]
                 return types.states.TaskState.FINISHED
+
+            try:
+                self.service().remove_and_free(self._vmid)
+                self.service().snapshot_recovery(userservice_instance=self)
+                self._vmid = ""
+            except Exception:
+                logger.exception("Exception removing machine")
 
         self._queue = [types.services.Operation.ERROR]
         self._reason = reason

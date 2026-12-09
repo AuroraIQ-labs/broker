@@ -1,4 +1,3 @@
-
 #
 # Copyright (c) 2012-2022 Virtual Cable S.L.
 # All rights reserved.
@@ -180,6 +179,23 @@ class UserService(Environmentable, Serializable, abc.ABC):
         if self._db_obj is None:
             self._db_obj = UserService.objects.get(uuid=self._uuid)
         return self._db_obj
+
+    def is_assigned_to_user(self) -> bool:
+        """
+        Returns True if this user service is assigned to an user on database
+        (that is, it is not a cache element).
+
+        If the database object cannot be located (for example, on unit tests or
+        race conditions), returns False.
+        """
+        from uds.models import UserService
+
+        try:
+            db_obj = self.db_obj()
+        except UserService.DoesNotExist:
+            return False
+        # Some implementations may return None if the object is not on database
+        return db_obj is not None and db_obj.user is not None  # pyright: ignore[reportUnnecessaryComparison]
 
     def get_name(self) -> str:
         """

@@ -86,8 +86,6 @@ class DynamicUserService(services.UserService, autoserializable.AutoSerializable
     can_set_ip: typing.ClassVar[bool] = True
     # If true, the IP will be cached on the user service
     can_cache_ip: typing.ClassVar[bool] = True
-    # If store_error_as_finished is true, and an error occurs, the machine is set to FINISHED instead of ERROR
-    store_error_as_finished: typing.ClassVar[bool] = False
     # If must wait untill finish queue for destroying the machine
     wait_until_finish_to_destroy: typing.ClassVar[bool] = False
 
@@ -225,7 +223,13 @@ class DynamicUserService(services.UserService, autoserializable.AutoSerializable
         Internal method to set object as error state
 
         Returns:
-            State.ERROR, so we can do "return self._error(reason)"
+            State.ERROR, so we can do "return self.error(reason)".
+
+            Exception: if "maintain on error" is enabled, the machine exists (_vmid) and it is
+            assigned to an user, the error is only logged and State.FINISHED is returned, so
+            the machine stays anchored to the user and "usable". Platform errors (i.e. a
+            hypervisor connection lost) must not take away an irreplaceable user machine:
+            the problem is expected to be solved outside UDS. This is an administrator decision.
         """
         self._error_debug_info = self._debug(repr(reason))
         reason = str(reason)
@@ -233,22 +237,18 @@ class DynamicUserService(services.UserService, autoserializable.AutoSerializable
         self.do_log(types.log.LogLevel.ERROR, reason)
 
         if self._vmid:
-            if self.service().should_maintain_on_error() is False:
-                try:
-                    self.service().delete(self, self._vmid)
-                    self._vmid = ""
-                except Exception as e:
-                    logger.exception("Exception removing machine %s", self._vmid)
-                    self._vmid = ""
-                    self.do_log(types.log.LogLevel.ERROR, f"Error removing machine: {e}")
-            else:
-                logger.debug("Keep on error is enabled, not removing machine")
-                self._set_queue(
-                    [types.services.Operation.FINISH]
-                    if self.store_error_as_finished
-                    else [types.services.Operation.ERROR]
-                )
+            if self.service().should_maintain_on_error() and self.is_assigned_to_user():
+                logger.debug("Keep on error is enabled and machine is assigned to an user, keeping it")
+                self._set_queue([types.services.Operation.FINISH])
                 return types.states.TaskState.FINISHED
+
+            try:
+                self.service().delete(self, self._vmid)
+                self._vmid = ""
+            except Exception as e:
+                logger.exception("Exception removing machine %s", self._vmid)
+                self._vmid = ""
+                self.do_log(types.log.LogLevel.ERROR, f"Error removing machine: {e}")
 
         self._set_queue([types.services.Operation.ERROR])
         self._reason = reason
