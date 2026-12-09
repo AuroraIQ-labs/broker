@@ -1,4 +1,3 @@
-
 #
 # Copyright (c) 2024 Virtual Cable S.L.
 # All rights reserved.
@@ -76,7 +75,9 @@ class DynamicServiceTest(UDSTestCase):
                 first = False
             else:
                 state = userservice.check_state()
-            self.assertEqual(state, info.state, f" ************ State: {iteration} {state}: {userservice._reason}")
+            self.assertEqual(
+                state, info.state, f" ************ State: {iteration} {state}: {userservice._reason}"
+            )
 
             # Assert queues are the same, and if not, show the difference ONLY
             diff = set(info.queue) ^ set(userservice._queue)
@@ -224,9 +225,77 @@ class DynamicServiceTest(UDSTestCase):
 
         # Now, force failure (will be raise on op_custom_1_checker)
         userservice._queue = [types.services.Operation.CUSTOM_1]
-        # Now, no error should be returned, but finish
-        self.assertEqual(userservice.check_state(), types.states.TaskState.FINISHED)
-        self.assertNotEqual(userservice._error_debug_info, "")
+        # Assigned to an user and maintained on error: no error is returned, but finish,
+        # so the machine stays anchored to the user and is not removed
+        with mock.patch.object(userservice, "is_assigned_to_user", return_value=True):
+            self.assertEqual(userservice.check_state(), types.states.TaskState.FINISHED)
+            self.assertNotEqual(userservice._error_debug_info, "")
+            self.assertEqual(userservice._queue, [types.services.Operation.FINISH])
+            self.assertEqual(userservice._vmid, "vmid")
+            service.mock.remove.assert_not_called()
+            # A later check must not "unanchor" the machine: still finished
+            self.assertEqual(userservice.check_state(), types.states.TaskState.FINISHED)
+
+    def test_userservice_maintain_on_error_cache_is_error(self) -> None:
+        # Cache elements (not assigned to an user) are not maintained on error:
+        # the machine is removed and ERROR is returned
+        service = fixtures.create_dynamic_service(maintain_on_error=True)
+        userservice = fixtures.create_dynamic_userservice(service)
+
+        userservice._vmid = "vmid"
+        userservice._queue = [types.services.Operation.CUSTOM_1]
+        # Fixture db_obj() returns None, so is_assigned_to_user() is False
+        self.assertEqual(userservice.check_state(), types.states.TaskState.ERROR)
+        self.assertEqual(userservice._queue, [types.services.Operation.ERROR])
+        self.assertEqual(userservice.error_reason(), "CUSTOM_1")
+        service.mock.remove.assert_called_once_with(userservice, "vmid")
+        self.assertEqual(userservice._vmid, "")
+
+    def test_userservice_maintain_on_error_no_vmid_is_error(self) -> None:
+        # Even if assigned and maintained on error, if there is no machine yet
+        # (i.e. creation failed), there is nothing to keep: ERROR is returned
+        service = fixtures.create_dynamic_service(maintain_on_error=True)
+        userservice = fixtures.create_dynamic_userservice(service)
+
+        userservice._vmid = ""
+        userservice._queue = [types.services.Operation.CUSTOM_1]
+        with mock.patch.object(userservice, "is_assigned_to_user", return_value=True) as assigned:
+            self.assertEqual(userservice.check_state(), types.states.TaskState.ERROR)
+            self.assertEqual(userservice._queue, [types.services.Operation.ERROR])
+            self.assertEqual(userservice.error_reason(), "CUSTOM_1")
+            assigned.assert_not_called()  # No machine, no need to check assignment
+        service.mock.remove.assert_not_called()
+
+    def test_userservice_maintain_on_error_while_destroying_is_anchored(self) -> None:
+        # Even during an intentional removal, if the machine is maintained on error and
+        # assigned to an user, the error is only logged and the machine stays anchored
+        service = fixtures.create_dynamic_service(maintain_on_error=True)
+        userservice = fixtures.create_dynamic_userservice(service)
+
+        userservice._vmid = "vmid"
+        userservice._queue = [types.services.Operation.FINISH]
+        with mock.patch.object(userservice, "is_assigned_to_user", return_value=True):
+            # Start an intentional destroy, that will run STOP first
+            self.assertEqual(userservice.destroy(), types.states.TaskState.RUNNING)
+            # Force a failure while destroying
+            userservice._queue = [types.services.Operation.CUSTOM_1]
+            self.assertEqual(userservice.check_state(), types.states.TaskState.FINISHED)
+            self.assertEqual(userservice._queue, [types.services.Operation.FINISH])
+            self.assertEqual(userservice._vmid, "vmid")
+        service.mock.remove.assert_not_called()
+
+    def test_userservice_maintain_on_error_no_db_object_is_error(self) -> None:
+        # If the database object cannot be located, do not anchor: ERROR is returned
+        service = fixtures.create_dynamic_service(maintain_on_error=True)
+        userservice = fixtures.create_dynamic_userservice(service)
+
+        userservice._vmid = "vmid"
+        userservice._queue = [types.services.Operation.CUSTOM_1]
+        with mock.patch.object(type(userservice), "db_obj", side_effect=models.UserService.DoesNotExist):
+            self.assertFalse(userservice.is_assigned_to_user())
+            self.assertEqual(userservice.check_state(), types.states.TaskState.ERROR)
+        self.assertEqual(userservice._queue, [types.services.Operation.ERROR])
+        service.mock.remove.assert_called_once_with(userservice, "vmid")
 
     def test_userservice_try_soft_shutdown(self) -> None:
         service = fixtures.create_dynamic_service(try_soft_shutdown=True)
@@ -292,7 +361,9 @@ class DynamicServiceTest(UDSTestCase):
 
         self.assertEqual(userservice.check_state(), types.states.TaskState.ERROR)
         self.assertEqual(userservice.error_reason(), "Max retries reached")
-        self.assertEqual(counter, 11)  # 4 retries + 5 retries after reset + 1 of the reset itself + 1 of initial NOP
+        self.assertEqual(
+            counter, 11
+        )  # 4 retries + 5 retries after reset + 1 of the reset itself + 1 of initial NOP
 
     def test_userservice_max_retries_checker(self) -> None:
         service = fixtures.create_dynamic_service()
@@ -369,7 +440,9 @@ EXPECTED_DEPLOY_ITERATIONS_INFO: typing.Final[list[DynamicServiceIterationInfo]]
     DynamicServiceIterationInfo(  # 5, START_COMPLETED
         queue=fixtures.ALL_TESTEABLE_OPERATIONS[4:],
         user_service_calls=[call.start_completed()],
-        service_calls=[call.is_running(MustBeOfType(fixtures.DynamicTestingUserServiceQueue), MustBeOfType(str))],
+        service_calls=[
+            call.is_running(MustBeOfType(fixtures.DynamicTestingUserServiceQueue), MustBeOfType(str))
+        ],
     ),
     DynamicServiceIterationInfo(  # 6, STOP
         queue=fixtures.ALL_TESTEABLE_OPERATIONS[5:],
@@ -382,7 +455,9 @@ EXPECTED_DEPLOY_ITERATIONS_INFO: typing.Final[list[DynamicServiceIterationInfo]]
     DynamicServiceIterationInfo(  # 7, STOP_COMPLETED
         queue=fixtures.ALL_TESTEABLE_OPERATIONS[6:],
         user_service_calls=[call.stop_completed()],
-        service_calls=[call.is_running(MustBeOfType(fixtures.DynamicTestingUserServiceQueue), MustBeOfType(str))],
+        service_calls=[
+            call.is_running(MustBeOfType(fixtures.DynamicTestingUserServiceQueue), MustBeOfType(str))
+        ],
     ),
     DynamicServiceIterationInfo(  # 8, SHUTDOWN
         queue=fixtures.ALL_TESTEABLE_OPERATIONS[7:],
