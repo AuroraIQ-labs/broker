@@ -4,7 +4,9 @@
 #
 """ServerApiRequester must fail closed without a registered certificate."""
 
+import os
 import typing
+from unittest import mock
 
 from tests.fixtures import servers as servers_fixtures
 from tests.utils.test import UDSTestCase
@@ -33,3 +35,20 @@ class RequesterFailClosedTest(UDSTestCase):
         server = self._server(cert_pem)
         with requester.ServerApiRequester(server).setup_session() as session:
             self.assertIsNotNone(session)
+
+    def test_setup_session_verifies_against_registered_certificate(self) -> None:
+        from uds.core.util import security
+
+        _private_key, cert_pem, _password = security.create_self_signed_cert("10.0.0.9", with_password=True)
+        server = self._server(cert_pem)
+        with (
+            mock.patch.object(
+                requester.security, "secure_requests_session", wraps=security.secure_requests_session
+            ) as secure_session,
+            requester.ServerApiRequester(server).setup_session(),
+        ):
+            pinned_path = secure_session.call_args.kwargs["verify"]
+            self.assertIsInstance(pinned_path, str)
+            with open(pinned_path, encoding="utf-8") as pinned:
+                self.assertEqual(pinned.read(), cert_pem)
+        self.assertFalse(os.path.exists(pinned_path))

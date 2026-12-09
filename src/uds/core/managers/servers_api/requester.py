@@ -108,10 +108,10 @@ class ServerApiRequester:
                 raise Exception(
                     f"Server {self.server.hostname} has no registered certificate; refusing unverified connection"
                 )
-                # Generate temp file, and delete it after
-                with tempfile.NamedTemporaryFile("w", delete=False) as f:
-                    f.write(self.server.certificate)  # Save cert
-                    verify = f.name
+            # Generate temp file, and delete it after
+            with tempfile.NamedTemporaryFile("w", delete=False) as f:
+                f.write(self.server.certificate)  # Save cert
+                verify = f.name
             session = security.secure_requests_session(verify=verify)
             # Setup headers
             session.headers.update(
