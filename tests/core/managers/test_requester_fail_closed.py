@@ -52,3 +52,18 @@ class RequesterFailClosedTest(UDSTestCase):
             with open(pinned_path, encoding="utf-8") as pinned:
                 self.assertEqual(pinned.read(), cert_pem)
         self.assertFalse(os.path.exists(pinned_path))
+
+    def test_setup_session_removes_certificate_file_when_setup_fails(self) -> None:
+        from uds.core.util import security
+
+        _private_key, cert_pem, _password = security.create_self_signed_cert("10.0.0.9", with_password=True)
+        server = self._server(cert_pem)
+        with (
+            mock.patch.object(
+                requester.security, "secure_requests_session", side_effect=RuntimeError("setup failed")
+            ) as secure_session,
+            self.assertRaises(RuntimeError),
+            requester.ServerApiRequester(server).setup_session(),
+        ):
+            pass
+        self.assertFalse(os.path.exists(secure_session.call_args.kwargs["verify"]))
