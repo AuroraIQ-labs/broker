@@ -155,7 +155,7 @@ class TOTP_MFA(mfas.MFA):
         # Get data from storage related to this user
         qr_has_been_shown = self._user_data(userid)[1]
         if qr_has_been_shown:
-            return _("Enter your authentication code")
+            return gettext("Enter your authentication code")
         # Compose the QR code from provisioning URI
         totp = self.get_totp(userid, username)
         uri = totp.provisioning_uri()
@@ -172,7 +172,7 @@ class TOTP_MFA(mfas.MFA):
                 <img src="{img_data}" alt="QR Code" />
             </div>
             <div style="text-align: center;">
-                <p>{_("Please, use your Authenticator to add your account. (i.e. Google Authenticator, Authy, ...)")}</p>
+                <p>{gettext("Please, use your Authenticator to add your account. (i.e. Google Authenticator, Authy, ...)")}</p>
             </div>
         '''
 

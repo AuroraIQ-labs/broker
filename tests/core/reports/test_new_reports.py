@@ -30,6 +30,7 @@ minimal valid form payload and `generate()` is invoked. The point is to
 catch syntax/template/query errors — output content is not asserted.
 """
 
+import csv
 import datetime
 import logging
 import random
@@ -58,6 +59,8 @@ from uds.reports.stats.top_users import TopUsersReport
 from uds.reports.stats.top_users import TopUsersReportCSV
 from uds.reports.stats.tunnel_usage import TunnelUsageReport
 from uds.reports.stats.tunnel_usage import TunnelUsageReportCSV
+from uds.reports.stats.tunnel_usage import _duration_microseconds
+from uds.reports.stats.tunnel_usage import _seconds_text
 from uds.reports.stats.usage_by_group import UsageByGroupReport
 from uds.reports.stats.usage_by_group import UsageByGroupReportCSV
 from uds.reports.stats.userservice_errors import UserServiceErrorsReport
@@ -229,6 +232,108 @@ class TunnelUsageTest(_NewReportsBase):
             r.start_date.value = RANGE_START
             r.end_date.value = RANGE_END
             self.assertGreater(len(r.generate()), 0)
+
+    def test_duration_is_read_from_stored_timedelta(self) -> None:
+        owner_type = int(types.stats.EventOwnerType.SERVICEPOOL)
+        close = int(types.stats.EventType.TUNNEL_CLOSE)
+        mid_range = int(datetime.datetime(2024, 1, 15, 12, tzinfo=datetime.UTC).timestamp())
+        models.StatsEvents.objects.bulk_create(
+            [
+                models.StatsEvents(
+                    owner_id=self.pool.id,
+                    owner_type=owner_type,
+                    event_type=close,
+                    stamp=mid_range,
+                    fld1=str(datetime.timedelta(seconds=1234)),
+                    fld2="10",
+                    fld3="20",
+                ),
+                models.StatsEvents(
+                    owner_id=self.pool.id,
+                    owner_type=owner_type,
+                    event_type=close,
+                    stamp=mid_range,
+                    fld1=str(datetime.timedelta(days=1, seconds=7384)),
+                    fld2="0",
+                    fld3="0",
+                ),
+            ]
+        )
+        report = TunnelUsageReport()
+        report.pools.value = [self.pool.uuid]  # type: ignore[assignment]
+        report.start_date.value = RANGE_START
+        report.end_date.value = RANGE_END
+        [row] = report.get_data()
+        total = 1234 + 86400 + 7384
+        self.assertEqual(row["closes"], 2)
+        self.assertEqual(row["duration"], str(datetime.timedelta(seconds=total)))
+        self.assertEqual(row["avg_duration"], str(datetime.timedelta(seconds=total // 2)))
+        self.assertEqual(row["sent"], 10)
+        self.assertEqual(row["received"], 20)
+        csv_report = TunnelUsageReportCSV()
+        csv_report.pools.value = [self.pool.uuid]  # type: ignore[assignment]
+        csv_report.start_date.value = RANGE_START
+        csv_report.end_date.value = RANGE_END
+        data_row = list(csv.reader(csv_report.generate().decode().splitlines()))[1]
+        self.assertEqual(data_row[0], self.pool.name)
+        self.assertEqual(data_row[2], "2")
+        self.assertEqual(data_row[3], str(datetime.timedelta(seconds=total)))
+        self.assertEqual(data_row[4], str(datetime.timedelta(seconds=total // 2)))
+
+    def test_fractional_seconds_are_summed_before_display(self) -> None:
+        owner_type = int(types.stats.EventOwnerType.SERVICEPOOL)
+        close = int(types.stats.EventType.TUNNEL_CLOSE)
+        mid_range = int(datetime.datetime(2024, 1, 15, 12, tzinfo=datetime.UTC).timestamp())
+        models.StatsEvents.objects.bulk_create(
+            [
+                models.StatsEvents(
+                    owner_id=self.pool.id,
+                    owner_type=owner_type,
+                    event_type=close,
+                    stamp=mid_range,
+                    fld1="0:00:01.900000",
+                ),
+                models.StatsEvents(
+                    owner_id=self.pool.id,
+                    owner_type=owner_type,
+                    event_type=close,
+                    stamp=mid_range,
+                    fld1="0:00:02.900000",
+                ),
+            ]
+        )
+        report = TunnelUsageReport()
+        report.pools.value = [self.pool.uuid]  # type: ignore[assignment]
+        report.start_date.value = RANGE_START
+        report.end_date.value = RANGE_END
+        [row] = report.get_data()
+        self.assertEqual(row["duration"], "0:00:04")  # 4.8 s in total, not 1 s + 2 s
+        self.assertEqual(row["avg_duration"], "0:00:02")  # 2.4 s on average
+
+    def test_stored_duration_formats(self) -> None:
+        cases = {
+            "0:20:34.123456": 1_234_123_456,
+            "1 day, 2:03:04": 93_784_000_000,
+            "2 days, 0:00:01.500000": 172_801_500_000,
+            "1234": 1_234_000_000,
+            " 0:00:05 ": 5_000_000,
+            "": 0,
+            "-1 day, 23:59:55": 0,
+            "-10": 0,
+            "999999999 days, 23:59:59.999999": (999_999_999 * 86_400 + 86_399) * 1_000_000 + 999_999,
+            "1000000000 days, 0:00:00": 0,
+            "0:00:60": 0,
+            "0:60:00": 0,
+            "24:00:00": 0,
+            "86400000000000": 0,
+            "86399999999999": (999_999_999 * 86_400 + 86_399) * 1_000_000,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(_duration_microseconds(text), expected)
+
+    def test_seconds_text_clamps_to_the_largest_timedelta(self) -> None:
+        self.assertEqual(_seconds_text(10**30), "999999999 days, 23:59:59")
 
 
 class ClientPlatformsTest(_NewReportsBase):
