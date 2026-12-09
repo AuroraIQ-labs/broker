@@ -24,9 +24,15 @@
 # CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+"""
+Author: Andres Schumann, aschumann at virtualcable dot es
+"""
+
 import datetime
 import io
 import logging
+import re
 import typing
 
 from django.utils.translation import gettext
@@ -48,6 +54,36 @@ def _to_int(value: str) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+# TUNNEL_CLOSE stores the duration as str(timedelta): "0:20:34.123456" or "1 day, 2:03:04".
+_DURATION_RE: typing.Final[re.Pattern[str]] = re.compile(
+    r"(?:(?P<days>\d{1,9}) days?, )?"
+    r"(?P<hours>2[0-3]|[01]?\d):(?P<minutes>[0-5]\d):(?P<seconds>[0-5]\d)"
+    r"(?:\.(?P<fraction>\d{1,6}))?"
+)
+
+
+_MAX_SECONDS: typing.Final[int] = datetime.timedelta.max.days * 86_400 + datetime.timedelta.max.seconds
+
+
+def _duration_microseconds(value: str) -> int:
+    text = str(value or "").strip()
+    match = _DURATION_RE.fullmatch(text)
+    if match is None:
+        seconds = _to_int(text)
+        return seconds * 1_000_000 if 0 <= seconds <= _MAX_SECONDS else 0
+    seconds = (
+        int(match["days"] or 0) * 86400
+        + int(match["hours"]) * 3600
+        + int(match["minutes"]) * 60
+        + int(match["seconds"])
+    )
+    return seconds * 1_000_000 + int((match["fraction"] or "0").ljust(6, "0"))
+
+
+def _seconds_text(microseconds: int) -> str:
+    return str(datetime.timedelta(seconds=min(microseconds // 1_000_000, _MAX_SECONDS)))
 
 
 class TunnelUsageReport(StatsReport):
@@ -104,8 +140,8 @@ class TunnelUsageReport(StatsReport):
                 entry["opens"] += 1
             else:
                 entry["closes"] += 1
-                # TUNNEL_CLOSE: fld1=duration, fld2=sent, fld3=received
-                entry["duration"] += _to_int(r["fld1"])
+                # TUNNEL_CLOSE: fld1=duration (summed in microseconds), fld2=sent, fld3=received
+                entry["duration"] += _duration_microseconds(r["fld1"])
                 entry["sent"] += _to_int(r["fld2"])
                 entry["received"] += _to_int(r["fld3"])
 
@@ -118,8 +154,8 @@ class TunnelUsageReport(StatsReport):
                     "pool": pool_name,
                     "opens": e["opens"],
                     "closes": e["closes"],
-                    "duration": str(datetime.timedelta(seconds=e["duration"])),
-                    "avg_duration": str(datetime.timedelta(seconds=avg_duration)),
+                    "duration": _seconds_text(e["duration"]),
+                    "avg_duration": _seconds_text(avg_duration),
                     "sent": e["sent"],
                     "received": e["received"],
                 }
